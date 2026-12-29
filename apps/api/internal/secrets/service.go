@@ -613,13 +613,16 @@ const (
 )
 
 // retryOnKeyChange runs fn again when it fails because the vault's data key changed. It gives up
-// with ErrKeyChanged after maxKeyAttempts, or with the context's error once that is done.
+// with an error wrapping ErrKeyChanged after maxKeyAttempts, or with the context's error once that is done.
 func retryOnKeyChange(ctx context.Context, fn func() error) error {
 	backoff := firstKeyBackoff
 	for attempt := 1; ; attempt++ {
 		err := fn()
-		if !errors.Is(err, ErrKeyChanged) || attempt == maxKeyAttempts {
+		if !errors.Is(err, ErrKeyChanged) {
 			return err
+		}
+		if attempt == maxKeyAttempts {
+			return fmt.Errorf("gave up after %d attempts: %w", attempt, err)
 		}
 		timer := time.NewTimer(backoff/2 + rand.N(backoff/2))
 		select {
