@@ -13,7 +13,7 @@ cp .env.example .env
 # Make each one with: openssl rand -hex 32
 docker compose up --build -d`;
 
-const PIPELINE = `export SECRETS_API_URL="https://secrets.example.com"
+const PIPELINE = `export SECRETS_API_URL="https://secrets.example.com/api"
 export SECRETS_TOKEN="dsm_st_..."
 secrets run -- ./deploy.sh`;
 
@@ -39,8 +39,8 @@ const FEATURES = [
     text: 'See when a value changed and who changed it. Restore an old one as a new version.',
   },
   {
-    title: 'Key rotation without downtime',
-    text: 'Replace a vault key from the console, or the master key from the command line.',
+    title: 'Keys you can replace',
+    text: 'Rotate a vault key from the console while people keep working. Rotate the master key with one command and two restarts.',
   },
 ];
 
@@ -79,7 +79,7 @@ const Section = ({
   title: ReactNode;
   children: ReactNode;
 }) => (
-  <section id={id} aria-labelledby={`${id}-title`} className="px-4 pt-20 scroll-mt-10">
+  <section id={id} aria-labelledby={`${id}-title`} className="px-4 pt-20">
     <h2 id={`${id}-title`} className="landing-h2">
       {title}
     </h2>
@@ -168,15 +168,23 @@ export const LandingPage = () => {
         <Section id="console" title="One block for every secret">
           <div className="mx-auto max-w-[1040px]">
             <Window title="Dashboard, with demo data">
-              <img
-                src="/landing/dashboard.webp"
-                width={1440}
-                height={900}
-                loading="lazy"
-                decoding="async"
-                alt="The dashboard. A map shows each secret as a coloured block, grouped by vault, marked as expired, overdue, due soon, on schedule or without a schedule."
-                className="win-border-sunken block h-auto w-full"
-              />
+              <picture>
+                <source
+                  media="(max-width: 639px)"
+                  srcSet="/landing/dashboard-phone.webp"
+                  width={718}
+                  height={1174}
+                />
+                <img
+                  src="/landing/dashboard.webp"
+                  width={1440}
+                  height={900}
+                  loading="lazy"
+                  decoding="async"
+                  alt="The dashboard. A map shows each secret as a coloured block, grouped by vault, marked as expired, overdue, due soon, on schedule or without a schedule."
+                  className="win-border-sunken block h-auto w-full"
+                />
+              </picture>
             </Window>
             <dl className="mt-2 win-border-raised bg-background grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-6 p-6">
               {FEATURES.map(({ title, text }) => (

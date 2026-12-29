@@ -14,6 +14,7 @@ function publicSite(siteUrl: string): Plugin {
   let outDir = 'dist';
   return {
     name: 'public-site',
+    apply: 'build',
     configResolved(config) {
       outDir = path.resolve(config.root, config.build.outDir);
     },

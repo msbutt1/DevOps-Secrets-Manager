@@ -72,8 +72,8 @@ flowchart LR
 
 Every secret value is encrypted with its vault's data key (AES-256-GCM); that data key is itself
 encrypted with the master key, which lives only in the API's environment. The database holds
-ciphertext, so a stolen dump or backup is not enough to read anything. Both keys can be rotated
-without downtime — see [Security model](#security-model).
+ciphertext, so a stolen dump or backup is not enough to read anything. Both keys can be
+rotated without re-entering a value — see [Security model](#security-model).
 
 ## Features
 
@@ -105,7 +105,7 @@ without downtime — see [Security model](#security-model).
 - A health map on the dashboard: one block per secret, marked expired, overdue, due soon, on
   schedule or without a schedule, with a list view and full keyboard use
 - Counts, alerts and recent activity built from real data
-- Master key and per-vault data key rotation with no downtime
+- Data key rotation per vault while people keep working, and master key rotation with two restarts
 - Rate limits, account lockout, security headers, structured JSON logs with request IDs, and
   dependency scanning in CI
 
@@ -153,7 +153,7 @@ cargo install --path apps/cli  # optional: puts `secrets` on your PATH
 ### CLI commands
 
 The CLI talks to `http://localhost:8080` by default. Point it elsewhere with `--api-url`, the
-`SECRETS_API_URL` variable, or `secrets login --api-url https://secrets.example.com`, which
+`SECRETS_API_URL` variable, or `secrets login --api-url https://secrets.example.com/api`, which
 remembers the URL. Sessions are tied to the API that issued them and are never sent to another URL.
 
 ```bash
@@ -257,7 +257,7 @@ Secret Values (stored encrypted)
 ### Rotating the master key
 
 Each vault records the master key version that wrapped its data key (`kek_version`), so the
-master key can be replaced without downtime and without re-encrypting secret values:
+master key can be replaced without re-encrypting secret values:
 
 1. Generate a new key: `openssl rand -hex 32`.
 2. Move the current key to `MASTER_KEK_PREVIOUS` as `1:<old key>`, put the new key in
@@ -397,7 +397,7 @@ Go integration tests create a throwaway database per test on the server named by
 `TEST_DATABASE_URL` (the Makefile points it at the local PostgreSQL from `make db`) and are
 skipped when it is not set. CI runs the same targets.
 
-The `Dependency scan` workflow runs the three scanners on every push and weekly, so newly
+The `Dependency scan` workflow runs the three scanners on every pull request, on `main` and weekly, so newly
 published advisories fail a run even without code changes. `govulncheck` checks the standard
 library of the Go toolchain it runs with, so run it with the version in `go.mod`'s `toolchain`
 line (`GOTOOLCHAIN=go1.27.5 make audit-api`). Dependabot opens weekly update pull requests for
@@ -406,7 +406,7 @@ Go modules, npm packages, crates, GitHub Actions and Docker base images.
 ## Deployment
 
 [docs/hosting-devops-msbutt-com.md](docs/hosting-devops-msbutt-com.md) is the runbook for the
-instance at `devops.msbutt.com`: Cloudflare Pages in front, the API on Fly.io, PostgreSQL on Neon
+instance at `devops.msbutt.com`: Cloudflare Pages in front, the API on Render, PostgreSQL on Neon
 and mail through Resend, with the DNS records and secrets each step needs.
 
 [docs/deployment.md](docs/deployment.md) walks through Docker Compose on one host and a free-tier

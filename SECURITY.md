@@ -112,8 +112,8 @@ Only the latest release receives security fixes.
 - **Configure SMTP.** Without it, production refuses to send verification and invite links
   instead of logging them.
 - **Watch the audit log** for `secret.revealed`, `env.exported`, `login.locked` and role changes.
-- **Run the dependency scan.** CI runs `govulncheck`, `npm audit` and `cargo audit` on every push
-  and weekly; run `make audit` before deploying.
+- **Run the dependency scan.** CI runs `govulncheck`, `npm audit` and `cargo audit` on pull
+  requests, on `main` and weekly; run `make audit` before deploying.
 
 ## Rotating keys and credentials
 

@@ -22,7 +22,7 @@ In the repository, go to **Settings → Secrets and variables → Actions** and 
 | Name | Value |
 |------|-------|
 | `SECRETS_TOKEN` | the `dsm_st_...` token |
-| `SECRETS_API_URL` | your API address, e.g. `https://secrets.example.com` (a repository variable is fine) |
+| `SECRETS_API_URL` | your API address, e.g. `https://secrets.example.com/api` (a repository variable is fine); the bundled web server and the Cloudflare setup both serve the API under `/api` |
 
 For deployments, use a GitHub *environment* with required reviewers and store the token there
 instead of at repository level.

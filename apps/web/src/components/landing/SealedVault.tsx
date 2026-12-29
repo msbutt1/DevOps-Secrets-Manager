@@ -19,7 +19,7 @@ const SCENARIOS: Scenario[] = [
     id: 'database',
     label: 'Stolen database',
     open: [],
-    gets: 'Secret names, descriptions, labels, email addresses and the audit log. Those are stored as plain text.',
+    gets: 'Secret names, descriptions, labels, email addresses and the audit log, all in plain text. Login passwords are hashed, but a weak one could be guessed.',
     safe: 'Every secret value. The master key that opens the vault keys is not in the database or its backups.',
   },
   {
