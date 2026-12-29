@@ -6,6 +6,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Deploying a tag runs these first
+  workflow_call:
 
 permissions:
   contents: read

@@ -15,8 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   api:
     name: API (Render)
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,10 +30,11 @@ jobs:
           curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}&ref=${{ github.sha }}" > /dev/null
       - name: Wait for the new version to answer
         run: |
+          # The old instance keeps answering while the image builds, so look for this commit.
           # A free instance cold-starts, and a fresh image has to build first: allow ten minutes.
           for attempt in $(seq 1 120); do
-            if curl -fsS "https://${{ vars.API_HOST }}/health" | grep -q '"database":"ok"'; then
-              echo "API is healthy"
+            if curl -fsS "https://${{ vars.API_HOST }}/health" | grep '"database":"ok"' | grep -q "\"version\":\"${GITHUB_SHA:0:12}"; then
+              echo "This commit is live and healthy"
               exit 0
             fi
             sleep 5
