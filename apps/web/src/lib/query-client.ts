@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { onAuthChange } from '@/lib/api-client';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -11,4 +12,9 @@ export const queryClient = new QueryClient({
       refetchOnWindowFocus: true,
     },
   },
+});
+
+// The next person to sign in on this tab must not see the last one's vaults
+onAuthChange((authenticated) => {
+  if (!authenticated) queryClient.clear();
 });

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import type { CSSProperties } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Panel } from '@/components/win95';
 import { Eye, Copy, Check, AlertTriangle } from 'lucide-react';
@@ -41,25 +42,31 @@ export const RevealSecretDialog = ({
     }
   }, [isOpen, expiresIn]);
 
+  const close = useRef(onClose);
+  close.current = onClose;
+
   // Countdown timer when secret is revealed
   useEffect(() => {
     if (!secretValue || !isOpen) return;
 
     setHasRevealed(true);
     setCountdown(expiresIn);
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          onClose();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    // Counted from a fixed deadline: browsers slow timers down in background tabs, and counting
+    // ticks there would leave the value on screen for many times longer than promised
+    const deadline = Date.now() + expiresIn * 1000;
+    const check = () => {
+      const remaining = Math.ceil((deadline - Date.now()) / 1000);
+      setCountdown(Math.max(remaining, 0));
+      if (remaining <= 0) close.current();
+    };
+    const timer = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', check);
 
-    return () => clearInterval(timer);
-  }, [secretValue, isOpen, onClose, expiresIn]);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [secretValue, isOpen, expiresIn]);
 
   const handleCopy = useCallback(async () => {
     if (!secretValue) return;
@@ -73,10 +80,6 @@ export const RevealSecretDialog = ({
     }
   }, [secretValue]);
 
-  const handleRevealClick = () => {
-    onReveal();
-  };
-
   if (!isOpen) return null;
 
   return (
@@ -89,13 +92,17 @@ export const RevealSecretDialog = ({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="reveal-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[480px] max-h-[90vh] overflow-auto animate-win-open"
       >
         {/* Title Bar */}
-        <div className="win-title-bar">
+        <div
+          className={`win-title-bar ${hasRevealed && secretValue ? 'drain' : ''}`}
+          style={{ '--drain-seconds': `${expiresIn}s` } as CSSProperties}
+        >
           <div className="flex items-center gap-2">
             <Eye size={14} />
-            <span>Reveal Secret</span>
+            <span id="reveal-title">Reveal Secret</span>
           </div>
         </div>
 
@@ -171,7 +178,7 @@ export const RevealSecretDialog = ({
           ) : (
             <div className="text-center py-4">
               <Button
-                onClick={handleRevealClick}
+                onClick={onReveal}
                 disabled={isLoading}
                 className="flex items-center gap-2 mx-auto"
               >

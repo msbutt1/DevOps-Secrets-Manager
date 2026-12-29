@@ -21,6 +21,9 @@ import (
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/vaults"
 )
 
+// rotateKeyTimeout is how long a data key rotation may take before its response is dropped.
+const rotateKeyTimeout = 2 * time.Minute
+
 // Request DTOs
 type CreateVaultRequest struct {
 	OrganizationID uuid.UUID `json:"organization_id"`
@@ -99,6 +102,11 @@ func (h *VaultHandlers) HandleRotateKey(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// A large vault can take longer than the server's usual write timeout, which would drop the
+	// answer to a rotation that went through
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(rotateKeyTimeout)); err != nil {
+		h.logger.WarnContext(r.Context(), "Could not extend the write deadline", slog.Any("error", err))
+	}
 	result, err := keys.RotateVaultDEK(r.Context(), h.db, h.keyring, vaultID)
 	if errors.Is(err, keys.ErrVaultNotFound) {
 		h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")
@@ -110,7 +118,8 @@ func (h *VaultHandlers) HandleRotateKey(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	_ = h.auditService.Record(r.Context(), audit.Event{
+	// The key has changed even if the caller has gone, so the record must not depend on them
+	_ = h.auditService.Record(context.WithoutCancel(r.Context()), audit.Event{
 		UserID: claims.UserID, Action: audit.ActionVaultKeyRotated,
 		TargetType: "vault", TargetID: &vault.ID, TargetName: vault.Name,
 		OrganizationID: &vault.OrganizationID, VaultID: &vault.ID,

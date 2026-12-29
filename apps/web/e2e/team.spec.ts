@@ -59,7 +59,7 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
 
   // Owner gives the new member the viewer role on the vault
   await openVault(owner, vaultName);
-  await owner.getByRole('button', { name: 'Members' }).click();
+  await owner.getByRole('link', { name: 'Members' }).click();
   await owner.getByRole('button', { name: /Add Member/ }).click();
   await owner.getByPlaceholder('user@company.com').fill(viewerEmail);
   await owner.locator('select').first().selectOption('viewer');

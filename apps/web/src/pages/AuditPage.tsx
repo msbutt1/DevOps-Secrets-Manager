@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
+import { csvCell } from '@/lib/csv';
 import { AppLayout } from '@/components/AppLayout';
 import { Panel, Button, Input, Select } from '@/components/win95';
 import { EmptyState } from '@/components/EmptyState';
@@ -153,7 +154,7 @@ export const AuditPage = () => {
 
     const csvContent = [
       headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
+      ...rows.map((row) => row.map((cell) => `"${csvCell(cell)}"`).join(',')),
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
@@ -179,26 +180,34 @@ export const AuditPage = () => {
           <div>
             <h1 className="text-win-title font-semibold">Audit Log</h1>
             <p className="text-win-body text-muted-foreground">
-              Immutable record of all system actions
+              Who revealed, changed or exported what, and when
             </p>
           </div>
-          <Button
-            onClick={exportToCSV}
-            className="flex items-center gap-1"
-            disabled={events.length === 0 || isLoading}
-          >
-            <Download size={12} strokeWidth={1.5} />
-            Export CSV
-          </Button>
+          <div className="flex flex-wrap justify-end gap-1">
+            {hasActiveFilters && (
+              <Button onClick={clearFilters} className="!min-w-0 flex items-center gap-1">
+                <X size={12} />
+                Clear Filters
+              </Button>
+            )}
+            <Button
+              onClick={exportToCSV}
+              className="flex items-center gap-1"
+              disabled={events.length === 0 || isLoading}
+            >
+              <Download size={12} strokeWidth={1.5} />
+              Export CSV
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-win-sm flex-1 min-h-0">
-          {/* Main Panel */}
-          <div className="flex-1 min-w-0 flex flex-col">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-win-sm flex-1 min-h-0">
+          {/* Main Panel: twice the inspector, because the list drives it */}
+          <div className="lg:col-span-2 min-w-0 flex flex-col">
             {/* Filters */}
             <Panel className="mb-win-sm">
-              <div className="flex items-end gap-2 flex-wrap">
-                <div>
+              <div className="grid grid-cols-6 xl:grid-cols-5 gap-2">
+                <div className="col-span-3 sm:col-span-2 xl:col-span-1 min-w-0">
                   <label htmlFor="audit-vault" className="block text-win-body mb-1">
                     Vault:
                   </label>
@@ -207,10 +216,10 @@ export const AuditPage = () => {
                     value={filters.vault}
                     onChange={(e) => setFilters({ ...filters, vault: e.target.value })}
                     options={vaultOptions}
-                    className="w-[160px]"
+                    className="w-full"
                   />
                 </div>
-                <div>
+                <div className="col-span-3 sm:col-span-2 xl:col-span-1 min-w-0">
                   <label htmlFor="audit-action" className="block text-win-body mb-1">
                     Action:
                   </label>
@@ -219,10 +228,10 @@ export const AuditPage = () => {
                     value={filters.action}
                     onChange={(e) => setFilters({ ...filters, action: e.target.value })}
                     options={actionOptions}
-                    className="w-[160px]"
+                    className="w-full"
                   />
                 </div>
-                <div>
+                <div className="col-span-6 sm:col-span-2 xl:col-span-1 min-w-0">
                   <label htmlFor="audit-user" className="block text-win-body mb-1">
                     User:
                   </label>
@@ -231,10 +240,10 @@ export const AuditPage = () => {
                     value={filters.user}
                     onChange={(e) => setFilters({ ...filters, user: e.target.value })}
                     placeholder="Search user..."
-                    className="w-[160px]"
+                    className="w-full"
                   />
                 </div>
-                <div>
+                <div className="col-span-3 sm:col-span-3 xl:col-span-1 min-w-0">
                   <label htmlFor="audit-from" className="block text-win-body mb-1">
                     From:
                   </label>
@@ -243,10 +252,10 @@ export const AuditPage = () => {
                     type="date"
                     value={filters.startDate}
                     onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
-                    className="w-[130px]"
+                    className="w-full"
                   />
                 </div>
-                <div>
+                <div className="col-span-3 sm:col-span-3 xl:col-span-1 min-w-0">
                   <label htmlFor="audit-to" className="block text-win-body mb-1">
                     To:
                   </label>
@@ -255,15 +264,9 @@ export const AuditPage = () => {
                     type="date"
                     value={filters.endDate}
                     onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
-                    className="w-[130px]"
+                    className="w-full"
                   />
                 </div>
-                {hasActiveFilters && (
-                  <Button onClick={clearFilters} className="flex items-center gap-1 self-end">
-                    <X size={12} />
-                    Clear
-                  </Button>
-                )}
               </div>
             </Panel>
 
@@ -369,7 +372,7 @@ export const AuditPage = () => {
           </div>
 
           {/* Detail Panel */}
-          <div className="w-full lg:w-[320px] shrink-0">
+          <div className="min-w-0">
             <Panel className="h-full">
               <div className="flex items-center gap-2 mb-2">
                 <FileText size={14} strokeWidth={1.5} />

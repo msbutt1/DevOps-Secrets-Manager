@@ -75,7 +75,7 @@ export const RegisterPage = () => {
 
   if (success) {
     return (
-      <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
         <div className="win-border-raised bg-background w-full max-w-[400px]">
           <div className="win-title-bar">
             <div className="flex items-center gap-2">
@@ -107,7 +107,7 @@ export const RegisterPage = () => {
             </div>
           </div>
 
-          <div className="win-border-raised bg-background-secondary h-[18px] flex items-center px-2 border-t-0">
+          <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
             <span className="text-win-small text-muted-foreground">
               Check your email to continue
             </span>
@@ -118,7 +118,7 @@ export const RegisterPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
       <div className="win-border-raised bg-background w-full max-w-[400px]">
         {/* Title Bar */}
         <div className="win-title-bar">
@@ -261,10 +261,10 @@ export const RegisterPage = () => {
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary h-[18px] flex items-center px-2 border-t-0">
-          <span className="text-win-small text-muted-foreground">
-            Secure connection established
-          </span>
+        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
+          <Link to="/legal" className="text-win-small text-info hover:underline">
+            Privacy and terms
+          </Link>
         </div>
       </div>
     </div>

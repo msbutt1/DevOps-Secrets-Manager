@@ -11,6 +11,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import { useVaults, useCreateVault, useUpdateVault, useDeleteVault } from '@/hooks/use-vaults';
 import { useCurrentOrganization } from '@/contexts/OrganizationContext';
+import { forgetVault } from '@/lib/recent-vaults';
 import { canCreateVaults } from '@/lib/organizations';
 import { Database, Plus, ChevronRight, Search, Pencil, Trash2, Layers, Key } from 'lucide-react';
 import type { Vault, VaultCreateRequest, VaultUpdateRequest } from '@/types/api';
@@ -73,6 +74,7 @@ export const VaultsListPage = () => {
   const handleDelete = (vaultId: string) => {
     deleteVault.mutate(vaultId, {
       onSuccess: () => {
+        forgetVault(vaultId);
         setDeleteConfirm(null);
       },
     });
@@ -176,7 +178,7 @@ export const VaultsListPage = () => {
               <h2 className="text-win-section font-semibold">Available Vaults</h2>
             </div>
 
-            <div className="win-border-sunken bg-input overflow-x-auto">
+            <div className="relative win-border-sunken bg-input overflow-x-auto">
               <table className="w-full min-w-[640px] text-win-body">
                 <thead>
                   <tr className="bg-secondary border-b border-border">

@@ -6,16 +6,53 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-Hosting the instance at `devops.msbutt.com` on Render, Neon, Resend and Cloudflare Pages.
+## [1.1.0] - 2026-12-29
+
+A clearer console, an optional public front page, current dependencies, and hosting for the
+instance at `devops.msbutt.com` on Render, Neon, Resend and Cloudflare Pages.
 
 ### Added
 
+- A health map on the dashboard, and `GET /health-map` behind it: every secret you can see as one
+  block, marked expired, overdue, due soon, on schedule or without a schedule
+- **Rotate Key** on a vault's page, for owners and admins; until now this needed the API
+- A taskbar with a Start menu and your open vaults, and a Run dialog (Ctrl+K) that opens any page,
+  vault or secret by name
+- An optional public front page, off unless the web app is built with `VITE_PUBLIC_SITE=true`
 - `render.yaml`, a Render blueprint for the API, and a runbook for the deployment in
   `docs/hosting-devops-msbutt-com.md`, including keeping a free instance warm
 - The API listens on `PORT` when the platform sets one, after `APP_SERVER_PORT`
 
+### Changed
+
+- Pages line up at phone, tablet and desktop widths, and each page's code loads when first opened
+- A revealed value is hidden by the clock rather than by counting ticks, so a background tab no
+  longer keeps it on screen longer than promised; the title bar shows the time left
+- The console no longer calls the audit log immutable or claims a secure connection it had not
+  checked
+- CI tests PostgreSQL 17 and 19; Go 1.27, Node.js 26 and all dependencies are current
+
+### Fixed
+
+- Writes that met a vault key rotation could fail with a 500 when rotations kept coming. They now
+  retry for longer, and answer `503 vault_busy` with `Retry-After` if the vault stays busy
+- Migrations failed to load on Windows
+- Selected secrets stayed selected after switching vault or environment, so a bulk delete could
+  remove secrets other than the ones on screen
+- A slow reveal could show one secret's value under another secret's name
+- Refreshing the page's data restarted the countdown that hides a revealed value
+- Earlier values revealed from the history now hide themselves too
+- Copying secrets between environments could fail while the vault key was being rotated
+- Rotating the key of a very large vault could lose its answer after 15 seconds
+- Signing out clears cached vault data, and failed saves and deletes are reported on screen
+- `APP_EDGE_TOKEN` was not passed to the API by Docker Compose
+- A deployment waits for the checks, and for the API to report the commit being deployed
+
 ### Security
 
+- Every advisory reported by `govulncheck`, `npm audit` and `cargo audit` is resolved; four Rust
+  crates are still flagged as unmaintained
+- Names in an exported audit log can no longer run as formulas when the CSV opens in a spreadsheet
 - `APP_EDGE_TOKEN`: behind a CDN, requests must carry the shared secret in `X-Edge-Token` or be
   answered `404`. The hosting platform's own hostname stays publicly reachable, so without it
   the CDN's rate limits and its `CF-Connecting-IP` header could be skipped entirely

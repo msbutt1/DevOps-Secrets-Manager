@@ -47,6 +47,7 @@ export const CopyButton = ({
       onClick={handleCopy}
       className="win-button !min-w-0 !px-1 !py-[2px]"
       title={copied ? 'Copied!' : label}
+      aria-label={copied ? 'Copied' : label}
     >
       {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
     </button>

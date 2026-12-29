@@ -1,5 +1,5 @@
 # Stage 1: Build the React application
-FROM node:22.23.2-alpine AS builder
+FROM node:26.15.1-alpine AS builder
 
 # Set working directory
 WORKDIR /app
@@ -17,11 +17,17 @@ COPY . .
 ARG VITE_API_BASE_URL=/api
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
+# "true" shows the public page at / instead of opening at the login page
+ARG VITE_PUBLIC_SITE=false
+ENV VITE_PUBLIC_SITE=${VITE_PUBLIC_SITE}
+ARG VITE_SITE_URL=
+ENV VITE_SITE_URL=${VITE_SITE_URL}
+
 # Build the application
 RUN npm run build
 
 # Stage 2: Serve with Nginx
-FROM nginx:1.30.4-alpine
+FROM nginx:1.30.9-alpine
 
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf

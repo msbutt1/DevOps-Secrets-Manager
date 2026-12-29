@@ -1,0 +1,159 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { environmentsApi, secretsApi, vaultsApi } from '@/lib/api-client';
+import { Toaster } from '@/components/ui/toaster';
+import { VaultPage } from './VaultPage';
+
+// The frame around the page needs a signed-in session and is not under test
+vi.mock('@/components/AppLayout', () => ({
+  AppLayout: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+}));
+
+type Revealed = Awaited<ReturnType<typeof secretsApi.reveal>>;
+
+const secrets: Record<string, string[]> = {
+  'a-development': ['ALPHA', 'BRAVO'],
+  'a-production': ['CHARLIE'],
+  'b-development': ['DELTA'],
+};
+
+const Go = () => {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate('/vaults/b')}>Go to vault b</button>;
+};
+
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/vaults/a']}>
+        <Go />
+        <Routes>
+          <Route path="/vaults/:id" element={<VaultPage />} />
+        </Routes>
+      </MemoryRouter>
+      <Toaster />
+    </QueryClientProvider>,
+  );
+}
+
+const box = (key: string) => screen.getByRole('checkbox', { name: `Select ${key}` });
+const filter = () => screen.getByLabelText('Filter secrets by name');
+const openReveal = (key: string) =>
+  fireEvent.click(screen.getByText(key).closest('tr')!.querySelector('[title="Reveal"]')!);
+const askForValue = () =>
+  fireEvent.click(screen.getByRole('button', { name: 'Reveal Secret Value' }));
+const answer = (value: string) => ({ value, expiresIn: 30 }) as Revealed;
+
+describe('VaultPage', () => {
+  beforeEach(() => {
+    vi.spyOn(vaultsApi, 'get').mockImplementation(
+      async (id) =>
+        ({ id, name: `vault-${id}`, userRole: 'owner' }) as Awaited<
+          ReturnType<typeof vaultsApi.get>
+        >,
+    );
+    vi.spyOn(environmentsApi, 'list').mockImplementation(
+      async (vaultId) =>
+        ['development', 'production'].map((name) => ({
+          id: `${vaultId}-${name}`,
+          name,
+          vaultId,
+        })) as Awaited<ReturnType<typeof environmentsApi.list>>,
+    );
+    vi.spyOn(secretsApi, 'list').mockImplementation(
+      async (envId) =>
+        (secrets[envId] ?? []).map((keyName) => ({
+          id: keyName,
+          keyName,
+          version: 1,
+          updatedAt: '2026-01-01T00:00:00Z',
+          createdAt: '2026-01-01T00:00:00Z',
+        })) as Awaited<ReturnType<typeof secretsApi.list>>,
+    );
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('clears the selection when the environment changes', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.click(box('ALPHA'));
+    fireEvent.click(box('BRAVO'));
+    expect(screen.getByText(/^2 selected/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^PRODUCTION/i }));
+    await screen.findByText('CHARLIE');
+    expect(box('CHARLIE')).not.toBeChecked();
+    expect(screen.queryByText(/^\d+ selected/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^DEVELOPMENT/i }));
+    await screen.findByText('ALPHA');
+    expect(box('ALPHA')).not.toBeChecked();
+    expect(box('BRAVO')).not.toBeChecked();
+  });
+
+  it('starts another vault with nothing selected and no filter', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.change(filter(), { target: { value: 'ALP' } });
+    fireEvent.click(box('ALPHA'));
+    fireEvent.click(screen.getByRole('button', { name: 'Go to vault b' }));
+    await screen.findByText('DELTA');
+    expect(filter()).toHaveValue('');
+    expect(box('DELTA')).not.toBeChecked();
+    expect(screen.queryByText(/^\d+ selected/)).not.toBeInTheDocument();
+  });
+
+  it('never shows the answer to a reveal that was closed before it arrived', async () => {
+    const pending: Record<string, (value: Revealed) => void> = {};
+    vi.spyOn(secretsApi, 'reveal').mockImplementation(
+      (id) => new Promise<Revealed>((resolve) => (pending[id] = resolve)),
+    );
+    show();
+    await screen.findByText('ALPHA');
+    openReveal('ALPHA');
+    askForValue();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    openReveal('BRAVO');
+
+    await act(async () => pending.ALPHA(answer('value-of-alpha')));
+    expect(screen.queryByText('value-of-alpha')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reveal Secret Value' })).toBeEnabled();
+
+    askForValue();
+    await act(async () => pending.BRAVO(answer('value-of-bravo')));
+    expect(screen.getByText('value-of-bravo')).toBeInTheDocument();
+    expect(screen.queryByText('value-of-alpha')).not.toBeInTheDocument();
+  });
+
+  it('ignores a late answer that arrives while the next one is being fetched', async () => {
+    const pending: Record<string, (value: Revealed) => void> = {};
+    vi.spyOn(secretsApi, 'reveal').mockImplementation(
+      (id) => new Promise<Revealed>((resolve) => (pending[id] = resolve)),
+    );
+    show();
+    await screen.findByText('ALPHA');
+    openReveal('ALPHA');
+    askForValue();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    openReveal('BRAVO');
+    askForValue();
+    await act(async () => pending.ALPHA(answer('value-of-alpha')));
+    expect(screen.queryByText('value-of-alpha')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Decrypting...' })).toBeDisabled();
+  });
+
+  it('says so when a value cannot be revealed', async () => {
+    vi.spyOn(secretsApi, 'reveal').mockRejectedValue(new Error('Decryption key unavailable'));
+    show();
+    await screen.findByText('ALPHA');
+    openReveal('ALPHA');
+    askForValue();
+    expect(await screen.findByText('Could not reveal the value')).toBeInTheDocument();
+    expect(screen.getByText('Decryption key unavailable')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Reveal Secret Value' })).toBeEnabled(),
+    );
+  });
+});

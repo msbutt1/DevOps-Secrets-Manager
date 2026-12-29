@@ -50,6 +50,11 @@ export function useUpdateVault() {
   });
 }
 
+// Replaces the vault's data key and re-encrypts its values
+export function useRotateVaultKey() {
+  return useMutation({ mutationFn: (id: string) => vaultsApi.rotateKey(id) });
+}
+
 // Delete vault mutation
 export function useDeleteVault() {
   const queryClient = useQueryClient();

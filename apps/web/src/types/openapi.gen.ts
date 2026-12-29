@@ -1037,10 +1037,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/health-map': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Expiry and rotation state of every secret
+     * @description One entry per secret in accessible vaults, ordered by vault, environment and key name. Names and dates only, never values. At most 5000 entries; `total` counts all of them.
+     */
+    get: operations['getHealthMap'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    HealthMap: {
+      secrets: components['schemas']['HealthMapSecret'][];
+      total: number;
+    };
+    HealthMapSecret: {
+      /** Format: uuid */
+      secret_id: string;
+      key_name: string;
+      /** Format: uuid */
+      vault_id: string;
+      vault_name: string;
+      /** Format: uuid */
+      environment_id: string;
+      environment_name: string;
+      /**
+       * @description The most urgent state. `soon` is an expiry within 14 days or a rotation due within 7; `none` has no expiry and no rotation interval.
+       * @enum {string}
+       */
+      state: 'expired' | 'overdue' | 'soon' | 'ok' | 'none';
+      /** Format: date-time */
+      expires_at: string | null;
+      /** Format: date-time */
+      rotation_due_at: string | null;
+    };
     Error: {
       /**
        * @description Machine-readable code, e.g. not_found, forbidden, invalid_request
@@ -1677,6 +1721,16 @@ export interface components {
     /** @description Not found, or the caller has no access to it (`not_found`) */
     NotFound: {
       headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        'application/json': components['schemas']['Error'];
+      };
+    };
+    /** @description The vault's data key is being rotated (`vault_busy`). Safe to try again after `Retry-After` seconds. */
+    VaultBusy: {
+      headers: {
+        'Retry-After'?: number;
         [name: string]: unknown;
       };
       content: {
@@ -2876,6 +2930,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   exportEnvironment: {
@@ -2906,6 +2961,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   importEnvironment: {
@@ -2948,6 +3004,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   copySecrets: {
@@ -2996,6 +3053,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listServiceTokens: {
@@ -3103,6 +3161,7 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   updateSecret: {
@@ -3135,6 +3194,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   deleteSecret: {
@@ -3188,6 +3248,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listSecretVersions: {
@@ -3243,6 +3304,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   restoreSecretVersion: {
@@ -3280,6 +3342,7 @@ export interface operations {
         };
       };
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listMembers: {
@@ -3527,6 +3590,32 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['DashboardAlert'][];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getHealthMap: {
+    parameters: {
+      query?: {
+        /** @description Only include this organization (snake_case `organization_id` is also accepted) */
+        organizationId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Secret health */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HealthMap'];
         };
       };
       400: components['responses']['BadRequest'];

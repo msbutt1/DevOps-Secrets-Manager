@@ -1,5 +1,5 @@
 # Stage 1: Build the Go application
-FROM golang:1.25.14-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git
@@ -15,12 +15,14 @@ RUN go mod download
 COPY apps/api/ ./apps/api/
 
 # Build a static binary; VERSION is reported by /health
-ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o server ./apps/api/cmd/server && \
+# On Render, where nobody passes it, the deployed commit is used instead.
+ARG VERSION=
+ARG RENDER_GIT_COMMIT=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION:-$RENDER_GIT_COMMIT}" -o server ./apps/api/cmd/server && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o keys ./apps/api/cmd/keys
 
 # Stage 2: Create minimal runtime image
-FROM alpine:3.24.1
+FROM alpine:3.25.0
 
 # Install CA certificates for HTTPS
 RUN apk --no-cache add ca-certificates

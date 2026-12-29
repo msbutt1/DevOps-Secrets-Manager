@@ -9,6 +9,10 @@ const FOCUSABLE =
  */
 export function useDialog<T extends HTMLElement>(isOpen: boolean, onClose: () => void) {
   const ref = useRef<T>(null);
+  // Read through a ref: a caller passing a new function on every render must not re-run the
+  // effect, which would pull focus away from what the user is typing in
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -19,16 +23,23 @@ export function useDialog<T extends HTMLElement>(isOpen: boolean, onClose: () =>
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onClose();
+        close.current();
         return;
       }
       if (event.key !== 'Tab' || !ref.current) return;
       const focusable = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (el) => el.getAttribute('aria-hidden') !== 'true' && !el.hasAttribute('hidden'),
       );
-      if (focusable.length === 0) return;
+      if (focusable.length === 0) {
+        // Every control is disabled while a request runs: hold focus on the dialog itself
+        event.preventDefault();
+        ref.current.tabIndex = -1;
+        ref.current.focus();
+        return;
+      }
       const edge = event.shiftKey ? focusable[0] : focusable[focusable.length - 1];
-      if (document.activeElement === edge || !ref.current.contains(document.activeElement)) {
+      const active = document.activeElement;
+      if (active === edge || active === ref.current || !ref.current.contains(active)) {
         event.preventDefault();
         (event.shiftKey ? focusable[focusable.length - 1] : focusable[0]).focus();
       }
@@ -39,7 +50,7 @@ export function useDialog<T extends HTMLElement>(isOpen: boolean, onClose: () =>
       document.removeEventListener('keydown', onKeyDown, true);
       opener?.focus?.();
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   return ref;
 }

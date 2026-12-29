@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
 import { Panel, Button, Input } from '@/components/win95';
@@ -13,8 +13,10 @@ import { ImportEnvDialog } from '@/components/ImportEnvDialog';
 import { CopySecretsDialog } from '@/components/CopySecretsDialog';
 import { formatDotenv } from '@/lib/dotenv';
 import { downloadText } from '@/lib/download';
-import { secretsApi } from '@/lib/api-client';
+import { ApiRequestError, secretsApi } from '@/lib/api-client';
+import { forgetVault, rememberVault } from '@/lib/recent-vaults';
 import { rotationStatus } from '@/lib/rotation';
+import { RotateKeyDialog } from '@/components/RotateKeyDialog';
 import { ServiceTokensDialog } from '@/components/ServiceTokensDialog';
 import { EmptyState } from '@/components/EmptyState';
 import { RoleBadge } from '@/components/RoleBadge';
@@ -27,13 +29,7 @@ import {
   useCreateEnvironment,
   useDeleteEnvironment,
 } from '@/hooks/use-environments';
-import {
-  useSecrets,
-  useCreateSecret,
-  useUpdateSecret,
-  useDeleteSecret,
-  useRevealSecret,
-} from '@/hooks/use-secrets';
+import { useSecrets, useCreateSecret, useUpdateSecret, useDeleteSecret } from '@/hooks/use-secrets';
 import {
   Eye,
   History,
@@ -80,8 +76,7 @@ const formatDateTime = (dateStr: string) => {
   });
 };
 
-export const VaultPage = () => {
-  const { id } = useParams<{ id: string }>();
+const VaultView = ({ id }: { id: string }) => {
   const [activeEnv, setActiveEnv] = useState<EnvironmentName>('');
   const [searchParams, setSearchParams] = useSearchParams();
   // A search result links here with the environment and key name it matched
@@ -92,6 +87,9 @@ export const VaultPage = () => {
   const [revealSecret, setRevealSecret] = useState<Secret | null>(null);
   const [historySecret, setHistorySecret] = useState<Secret | null>(null);
   const [revealedValue, setRevealedValue] = useState<string | null>(null);
+  const [revealing, setRevealing] = useState(false);
+  // Counts opened, closed and requested reveals, so a late answer can be told apart
+  const revealRequest = useRef(0);
   const [revealExpiresIn, setRevealExpiresIn] = useState<number | undefined>(undefined);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [deleteEnvConfirm, setDeleteEnvConfirm] = useState(false);
@@ -100,11 +98,14 @@ export const VaultPage = () => {
   const [showCreateSecret, setShowCreateSecret] = useState(false);
   const [showCreateEnv, setShowCreateEnv] = useState(false);
   const [showEditVault, setShowEditVault] = useState(false);
+  const [showRotateKey, setShowRotateKey] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  const closeRotateKey = useCallback(() => setShowRotateKey(false), []);
 
   // Copy to clipboard state
   const [copyingSecretId, setCopyingSecretId] = useState<string | null>(null);
@@ -118,6 +119,12 @@ export const VaultPage = () => {
     refetch: refetchVault,
     isFetching: refetchingVault,
   } = useVault(id || '');
+
+  // Keep it one click away on the taskbar
+  useEffect(() => {
+    if (vault) rememberVault({ id: vault.id, name: vault.name });
+    else if (vaultError instanceof ApiRequestError && vaultError.status === 404) forgetVault(id);
+  }, [vault, vaultError, id]);
 
   // Fetch environments for this vault
   const { data: environments = [], isLoading: envsLoading } = useEnvironments(id || '');
@@ -142,6 +149,9 @@ export const VaultPage = () => {
   // Get current environment ID from activeEnv state
   const currentEnvId = environments.find((e) => e.name === activeEnv)?.id;
 
+  // A selection belongs to one environment
+  useEffect(() => setSelectedSecrets(new Set()), [currentEnvId]);
+
   // Fetch secrets for the current environment
   const { data: allSecrets = [], isLoading: secretsLoading } = useSecrets(currentEnvId || '');
 
@@ -156,7 +166,6 @@ export const VaultPage = () => {
   const updateVaultMutation = useUpdateVault();
   useDocumentTitle(vault?.name);
   const { toast } = useToast();
-  const revealMutation = useRevealSecret();
   const createSecretMutation = useCreateSecret();
   const updateSecretMutation = useUpdateSecret();
 
@@ -169,17 +178,48 @@ export const VaultPage = () => {
 
   const existingEnvs = environments.map((e) => e.name);
 
-  const handleReveal = useCallback(async () => {
-    if (!revealSecret) return;
+  const showFailure = useCallback(
+    (title: string) => (error: unknown) => {
+      toast({
+        title,
+        description: error instanceof Error ? error.message : 'Please try again',
+        variant: 'destructive',
+      });
+    },
+    [toast],
+  );
 
+  const openReveal = (secret: Secret) => {
+    revealRequest.current += 1;
+    setRevealing(false);
+    setRevealedValue(null);
+    setRevealSecret(secret);
+  };
+
+  const closeReveal = () => {
+    revealRequest.current += 1;
+    setRevealing(false);
+    setRevealSecret(null);
+    setRevealedValue(null);
+  };
+
+  // Called directly rather than through a mutation, whose cache would keep the value
+  const handleReveal = async () => {
+    if (!revealSecret) return;
+    const request = ++revealRequest.current;
+    setRevealing(true);
     try {
-      const response = await revealMutation.mutateAsync(revealSecret.id);
+      const response = await secretsApi.reveal(revealSecret.id);
+      // The dialog was closed or shows another secret by now
+      if (request !== revealRequest.current) return;
       setRevealExpiresIn(response.expiresIn);
       setRevealedValue(response.value);
     } catch (error) {
-      console.error('Failed to reveal secret:', error);
+      if (request === revealRequest.current) showFailure('Could not reveal the value')(error);
+    } finally {
+      if (request === revealRequest.current) setRevealing(false);
     }
-  }, [revealSecret, revealMutation]);
+  };
 
   const handleDelete = useCallback(
     (secretId: string) => {
@@ -188,12 +228,12 @@ export const VaultPage = () => {
           setDeleteConfirm(null);
         },
         onError: (error) => {
-          console.error('Failed to delete secret:', error);
+          showFailure('Could not delete the secret')(error);
           setDeleteConfirm(null);
         },
       });
     },
-    [deleteSecretMutation],
+    [deleteSecretMutation, showFailure],
   );
 
   const handleBulkDelete = useCallback(async () => {
@@ -260,17 +300,17 @@ export const VaultPage = () => {
     async (secretId: string) => {
       setCopyingSecretId(secretId);
       try {
-        const response = await revealMutation.mutateAsync(secretId);
+        const response = await secretsApi.reveal(secretId);
         await navigator.clipboard.writeText(response.value);
         setCopiedSecretId(secretId);
         setTimeout(() => setCopiedSecretId(null), 2000);
       } catch (error) {
-        console.error('Failed to copy secret:', error);
+        showFailure('Could not copy the value')(error);
       } finally {
         setCopyingSecretId(null);
       }
     },
-    [revealMutation],
+    [showFailure],
   );
 
   const toggleSecretSelection = (secretId: string) => {
@@ -374,18 +414,24 @@ export const VaultPage = () => {
                 {formatDate(vault.createdAt)} — {vault.organizationName}
               </p>
             </div>
-            <div className="flex gap-1">
+            <div className="w-full sm:w-auto grid grid-cols-3 sm:flex gap-1">
               <PermissionGate permission="canManageMembers" userRole={vault.userRole}>
-                <Link to={`/vaults/${id}/access`}>
-                  <Button className="!min-w-0 shrink-0 flex items-center gap-1">
-                    <Users size={12} strokeWidth={1.5} />
-                    Members
-                  </Button>
+                <Link to={`/vaults/${id}/access`} className="win-button !min-w-0 shrink-0">
+                  <Users size={12} strokeWidth={1.5} aria-hidden="true" />
+                  Members
                 </Link>
+                <Button
+                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                  onClick={() => setShowRotateKey(true)}
+                  title="Give this vault a new encryption key"
+                >
+                  <RefreshCw size={12} strokeWidth={1.5} />
+                  Rotate Key
+                </Button>
               </PermissionGate>
               <PermissionGate permission="canWrite" userRole={vault.userRole}>
                 <Button
-                  className="!min-w-0 shrink-0 flex items-center gap-1"
+                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                   onClick={() => setShowEditVault(true)}
                 >
                   <Pencil size={12} strokeWidth={1.5} />
@@ -461,17 +507,17 @@ export const VaultPage = () => {
               )}
 
               {/* Toolbar */}
-              <div className="p-2 flex flex-wrap items-center gap-2 border-b border-border">
+              <div className="p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 border-b border-border">
                 <Input
                   placeholder="Filter secrets..."
                   aria-label="Filter secrets by name"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  className="w-full sm:w-[200px]"
+                  className="col-span-2 sm:w-[200px]"
                 />
 
                 {selectedSecrets.size > 0 && (
-                  <div className="flex items-center gap-2 ml-2">
+                  <div className="col-span-2 flex items-center gap-2 sm:ml-2">
                     <span className="text-win-small text-muted-foreground">
                       {selectedSecrets.size} selected
                     </span>
@@ -487,11 +533,11 @@ export const VaultPage = () => {
                   </div>
                 )}
 
-                <div className="flex-1" />
+                <div className="hidden sm:block flex-1" />
 
                 <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowImport(true)}
                     disabled={!currentEnvId}
                   >
@@ -503,7 +549,7 @@ export const VaultPage = () => {
                 {ROLE_PERMISSIONS[vault?.userRole ?? 'viewer'].canWrite && (
                   <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
                     <Button
-                      className="!min-w-0 shrink-0 flex items-center gap-1"
+                      className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                       onClick={() => setShowCopy(true)}
                       disabled={!currentEnvId || environments.length < 2}
                       title="Copy values from another environment of this vault"
@@ -516,7 +562,7 @@ export const VaultPage = () => {
 
                 <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={handleExport}
                     disabled={!currentEnvId || exporting || secrets.length === 0}
                     title="Download every value in this environment as a .env file (audited)"
@@ -531,7 +577,7 @@ export const VaultPage = () => {
                   userRole={vault?.userRole || 'viewer'}
                 >
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowTokens(true)}
                     disabled={!currentEnvId}
                   >
@@ -542,7 +588,7 @@ export const VaultPage = () => {
 
                 <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="col-span-2 !min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowCreateSecret(true)}
                     disabled={!currentEnvId}
                   >
@@ -574,7 +620,7 @@ export const VaultPage = () => {
                   )}
                 </div>
               ) : (
-                <div className="win-border-sunken bg-input m-2 overflow-x-auto">
+                <div className="relative win-border-sunken bg-input m-2 overflow-x-auto">
                   <table className="w-full min-w-[760px] text-win-body">
                     <thead>
                       <tr className="bg-secondary border-b border-border">
@@ -670,7 +716,7 @@ export const VaultPage = () => {
                                 >
                                   <button
                                     onClick={() => {
-                                      setRevealSecret(secret);
+                                      openReveal(secret);
                                       setRevealedValue(null);
                                     }}
                                     className="win-button !min-w-0 !px-1 !py-[2px]"
@@ -745,9 +791,8 @@ export const VaultPage = () => {
               {/* Status Bar */}
               <div className="px-2 py-1 border-t border-border text-win-small text-muted-foreground flex justify-between">
                 <span>
-                  {secrets.length} secret(s) in {activeEnv} environment
+                  {secrets.length} {secrets.length === 1 ? 'secret' : 'secrets'} in {activeEnv}
                 </span>
-                <span>Last sync: just now</span>
               </div>
             </>
           )}
@@ -808,10 +853,8 @@ export const VaultPage = () => {
         expiresAt={revealSecret?.expiresAt}
         secretValue={revealedValue}
         expiresIn={revealExpiresIn}
-        onClose={() => {
-          setRevealSecret(null);
-          setRevealedValue(null);
-        }}
+        isLoading={revealing}
+        onClose={closeReveal}
         onReveal={handleReveal}
       />
 
@@ -872,9 +915,7 @@ export const VaultPage = () => {
                 onSuccess: () => {
                   setEditSecret(null);
                 },
-                onError: (error) => {
-                  console.error('Failed to update secret:', error);
-                },
+                onError: showFailure('Could not save the secret'),
               },
             );
           } else {
@@ -885,9 +926,7 @@ export const VaultPage = () => {
                 onSuccess: () => {
                   setShowCreateSecret(false);
                 },
-                onError: (error) => {
-                  console.error('Failed to create secret:', error);
-                },
+                onError: showFailure('Could not create the secret'),
               },
             );
           }
@@ -909,9 +948,7 @@ export const VaultPage = () => {
                 // Show the environment that was just created
                 setActiveEnv(created.name);
               },
-              onError: (error) => {
-                console.error('Failed to create environment:', error);
-              },
+              onError: showFailure('Could not create the environment'),
             },
           );
         }}
@@ -925,8 +962,15 @@ export const VaultPage = () => {
           onClose={() => setShowTokens(false)}
         />
       )}
+      <RotateKeyDialog vault={vault} isOpen={showRotateKey} onClose={closeRotateKey} />
     </AppLayout>
   );
+};
+
+/** Keyed by vault: a selection, filter or open dialog must never carry over to another vault. */
+export const VaultPage = () => {
+  const { id = '' } = useParams<{ id: string }>();
+  return <VaultView key={id} id={id} />;
 };
 
 export default VaultPage;

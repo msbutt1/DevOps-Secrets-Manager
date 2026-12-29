@@ -27,8 +27,8 @@ export const ForgotPasswordPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[380px]">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
+      <div className="win-border-raised bg-background w-full max-w-[400px]">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />

@@ -114,6 +114,9 @@ The build output directory is resolved inside the root directory, so it is `dist
 Pages Function is found the same way: `functions/` has to sit under the root directory, which
 is why it lives at `apps/web/functions`.
 
+For the public front page, also set the build variables `VITE_PUBLIC_SITE=true` and
+`VITE_SITE_URL=https://devops.msbutt.com` ([what they do](operations.md#the-public-front-page)).
+
 Then add the custom domain `devops.msbutt.com` in the Pages project; Cloudflare creates the CNAME
 in the `msbutt.com` zone for you. Keep the record proxied (orange cloud).
 

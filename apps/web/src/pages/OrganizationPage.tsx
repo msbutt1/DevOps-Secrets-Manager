@@ -205,7 +205,7 @@ export const OrganizationPage = () => {
               {org.vaultCount === 1 ? 'vault' : 'vaults'}
             </span>
           </div>
-          <div className="win-border-sunken bg-input overflow-x-auto">
+          <div className="relative win-border-sunken bg-input overflow-x-auto">
             {membersLoading ? (
               <LoadingState type="inline" message="Loading members..." />
             ) : (
@@ -278,7 +278,7 @@ export const OrganizationPage = () => {
               <Mail size={14} strokeWidth={1.5} />
               <h2 className="text-win-section font-semibold">Pending Invitations</h2>
             </div>
-            <div className="win-border-sunken bg-input overflow-x-auto">
+            <div className="relative win-border-sunken bg-input overflow-x-auto">
               {invites.length === 0 ? (
                 <div className="px-2 py-3 text-center text-win-body text-muted-foreground">
                   No pending invitations

@@ -134,7 +134,7 @@ export const InvitePage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
       <div className="win-border-raised bg-background w-full max-w-[460px]">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
@@ -143,7 +143,7 @@ export const InvitePage = () => {
           </div>
         </div>
         <div className="p-win-md">{body}</div>
-        <div className="win-border-raised bg-background-secondary h-[18px] flex items-center px-2 border-t-0">
+        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
           <Link to="/" className="text-win-small text-info hover:underline">
             Go to Vault Console
           </Link>

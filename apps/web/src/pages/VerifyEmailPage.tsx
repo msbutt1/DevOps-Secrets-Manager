@@ -35,7 +35,7 @@ export const VerifyEmailPage = () => {
   }, [token]);
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
       <div className="win-border-raised bg-background w-full max-w-[400px]">
         {/* Title Bar */}
         <div className="win-title-bar">
@@ -107,7 +107,7 @@ export const VerifyEmailPage = () => {
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary h-[18px] flex items-center px-2 border-t-0">
+        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
           <span className="text-win-small text-muted-foreground">
             {status === 'loading'
               ? 'Processing...'

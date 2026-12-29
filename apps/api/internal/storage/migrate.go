@@ -4,10 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -32,8 +33,15 @@ func NewMigrator(pool *pgxpool.Pool, migrationsPath string) (*Migrator, error) {
 		return nil, fmt.Errorf("failed to create postgres driver instance: %w", err)
 	}
 
-	m, err := migrate.NewWithDatabaseInstance(fmt.Sprintf("file://%s", migrationsPath), "postgres", driver)
+	// Read the directory directly: a file:// URL cannot hold a Windows path such as C:\migrations
+	source, err := iofs.New(os.DirFS(migrationsPath), ".")
 	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to read migrations from %s: %w", migrationsPath, err)
+	}
+	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
+	if err != nil {
+		source.Close()
 		db.Close()
 		return nil, fmt.Errorf("failed to create migrate instance: %w", err)
 	}

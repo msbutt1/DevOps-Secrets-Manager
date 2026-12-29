@@ -14,6 +14,9 @@ var (
 	// ErrKeyChanged means the vault's data key was rotated after the value was encrypted; the
 	// caller should read the vault again and retry.
 	ErrKeyChanged = errors.New("vault data key changed during the write")
+	// ErrUndecryptable means a stored value did not decrypt. It comes with ErrKeyChanged, because
+	// a rotation is the usual reason; when it outlasts the retries the value itself is damaged.
+	ErrUndecryptable = errors.New("failed to decrypt secret")
 	// ErrVersionNotFound means the secret has no version with that number.
 	ErrVersionNotFound = errors.New("secret version not found")
 	// ErrSameEnvironment means a copy named one environment as both source and target.

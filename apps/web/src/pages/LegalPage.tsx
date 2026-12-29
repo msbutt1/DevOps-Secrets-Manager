@@ -32,7 +32,7 @@ export const LegalPage = () => {
   useDocumentTitle('Privacy and terms');
 
   return (
-    <div className="min-h-screen bg-[#008080] p-4 flex justify-center">
+    <div className="min-h-screen bg-desktop p-4 flex justify-center">
       <div className="win-border-raised bg-background w-full max-w-[760px] my-4 h-fit">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">

@@ -124,23 +124,26 @@ export const AccessPage = () => {
     <AppLayout>
       <div className="space-y-win-sm">
         {/* Breadcrumb */}
-        <div className="win-border-raised bg-background p-2 flex items-center gap-2">
-          <Link to="/" className="text-info hover:underline text-win-body flex items-center gap-1">
+        <div className="win-border-raised bg-background p-2 flex flex-wrap items-center gap-2">
+          <Link
+            to="/vaults"
+            className="text-info hover:underline text-win-body flex items-center gap-1"
+          >
             <ChevronLeft size={12} strokeWidth={1.5} />
-            Dashboard
+            Vaults
           </Link>
           <span className="text-muted-foreground">/</span>
           <Link to={`/vaults/${id}`} className="text-info hover:underline text-win-body">
             {vault?.name || 'Loading...'}
           </Link>
           <span className="text-muted-foreground">/</span>
-          <span className="text-win-title font-semibold">Access Management</span>
+          <h1 className="text-win-title font-semibold">Members</h1>
         </div>
 
-        <div className="flex gap-win-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-win-sm">
           {/* Members Panel */}
-          <div className="flex-1">
-            <Panel>
+          <div className="lg:col-span-2 min-w-0">
+            <Panel className="h-full">
               <div className="flex items-center justify-between mb-2">
                 <h2 className="text-win-section font-semibold">Vault Members</h2>
                 <Button
@@ -155,10 +158,13 @@ export const AccessPage = () => {
               {/* Add Member Form */}
               {showAddForm && (
                 <form onSubmit={handleAddMember} className="win-border-groove p-2 mb-2">
-                  <div className="flex gap-2 items-end">
-                    <div className="flex-1">
-                      <label className="block text-win-body mb-1">Email:</label>
+                  <div className="flex flex-wrap gap-2 items-end">
+                    <div className="flex-1 basis-[200px]">
+                      <label htmlFor="member-email" className="block text-win-body mb-1">
+                        Email:
+                      </label>
                       <Input
+                        id="member-email"
                         type="email"
                         value={newEmail}
                         onChange={(e) => setNewEmail(e.target.value)}
@@ -168,8 +174,11 @@ export const AccessPage = () => {
                       />
                     </div>
                     <div className="w-[140px]">
-                      <label className="block text-win-body mb-1">Role:</label>
+                      <label htmlFor="member-role" className="block text-win-body mb-1">
+                        Role:
+                      </label>
                       <Select
+                        id="member-role"
                         value={newRole}
                         onChange={(e) => setNewRole(e.target.value as VaultRole)}
                         options={roleOptions}
@@ -206,7 +215,7 @@ export const AccessPage = () => {
                   message="Only organization owners and admins can see this vault so far. Add a member to give someone else access."
                 />
               ) : (
-                <div className="win-border-sunken bg-input overflow-x-auto">
+                <div className="relative win-border-sunken bg-input overflow-x-auto">
                   <table className="w-full min-w-[620px] text-win-body">
                     <thead>
                       <tr className="bg-secondary border-b border-border">
@@ -287,8 +296,8 @@ export const AccessPage = () => {
           </div>
 
           {/* Permissions Reference Panel */}
-          <div className="w-[280px]">
-            <Panel>
+          <div className="min-w-0">
+            <Panel className="h-full">
               <h2 className="text-win-section font-semibold mb-2">Role Permissions Reference</h2>
 
               <div className="space-y-2 text-win-body">

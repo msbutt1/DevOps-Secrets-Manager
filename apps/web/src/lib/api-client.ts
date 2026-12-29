@@ -42,6 +42,8 @@ import type {
   DashboardStats,
   DashboardAlert,
   HealthStatus,
+  HealthMap,
+  VaultKeyRotation,
   ApiError,
 } from '@/types/api';
 import { toCamelCase, toSnakeCase } from './case-transform';
@@ -333,6 +335,9 @@ export const vaultsApi = {
     }),
 
   delete: (id: string): Promise<void> => apiFetch<void>(`/vaults/${id}`, { method: 'DELETE' }),
+
+  rotateKey: (id: string): Promise<VaultKeyRotation> =>
+    apiFetch<VaultKeyRotation>(`/vaults/${id}/rotate-key`, { method: 'POST' }),
 };
 
 // ============ ENVIRONMENTS API ============
@@ -499,6 +504,15 @@ export const statsApi = {
     apiFetch<DashboardStats>(`/stats${orgQuery(organizationId)}`),
   alerts: (organizationId?: string): Promise<DashboardAlert[]> =>
     apiFetch<DashboardAlert[]>(`/alerts${orgQuery(organizationId)}`),
+  /** Null when the API is older than the web app and has no health map yet. */
+  healthMap: async (organizationId?: string): Promise<HealthMap | null> => {
+    try {
+      return await apiFetch<HealthMap>(`/health-map${orgQuery(organizationId)}`);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 404) return null;
+      throw error;
+    }
+  },
 };
 
 // ============ HEALTH API ============

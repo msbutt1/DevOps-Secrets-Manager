@@ -1,92 +1,90 @@
-import { ReactNode } from 'react';
+import { ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { AlertTriangle, LogOut, Search } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/win95';
 import { OrganizationSwitcher } from '@/components/OrganizationSwitcher';
-import { GlobalSearch } from '@/components/GlobalSearch';
-import {
-  Shield,
-  Database,
-  Building,
-  FileText,
-  LogOut,
-  Home,
-  Settings,
-  AlertTriangle,
-} from 'lucide-react';
+import { RunDialog } from '@/components/RunDialog';
+import { Mark, Taskbar } from '@/components/Taskbar';
+import { NAV_ITEMS, isActivePath } from '@/lib/navigation';
 
 interface AppLayoutProps {
   children: ReactNode;
 }
-
-const navItems = [
-  { path: '/', label: 'Dashboard', icon: Home },
-  { path: '/vaults', label: 'Vaults', icon: Database },
-  { path: '/audit', label: 'Audit Log', icon: FileText },
-  { path: '/organization', label: 'Organization', icon: Building },
-  { path: '/settings', label: 'Settings', icon: Settings },
-];
 
 const demoBanner = import.meta.env.VITE_DEMO_BANNER;
 
 export const AppLayout = ({ children }: AppLayoutProps) => {
   const { user, logout } = useAuth();
   const location = useLocation();
+  const [running, setRunning] = useState(false);
+  const closeRun = useCallback(() => setRunning(false), []);
 
-  const handleLogout = async () => {
-    await logout();
-  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      // Not on top of another dialog, which may hold unsaved input or a revealed value
+      if (!document.querySelector('[role="dialog"]')) setRunning(true);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-background flex flex-col">
-      {/* Title Bar */}
-      <header className="win-border-raised bg-background min-h-[24px] flex w-full items-center px-2 gap-2">
-        <Shield size={14} strokeWidth={1.5} className="shrink-0" />
-        <span className="text-win-body font-semibold whitespace-nowrap">Vault Console</span>
-        <span className="hidden md:inline text-win-body text-muted-foreground">
-          — Secrets Management System
-        </span>
-        <div className="flex-1" />
-        <OrganizationSwitcher />
-        {user && (
-          <span className="hidden sm:inline text-win-body text-muted-foreground truncate max-w-[180px]">
-            {user.email}
-          </span>
-        )}
+    <div className="min-h-dvh w-full overflow-x-clip bg-background flex flex-col">
+      <a href="#content" className="skip-link">
+        Skip to content
+      </a>
+      <header className="win-title-bar min-h-[26px] gap-2 !px-2">
+        <div className="flex items-center gap-2">
+          <Mark />
+          <span className="whitespace-nowrap">Vault Console</span>
+        </div>
+        <div className="flex items-center gap-3 min-w-0 font-normal">
+          <OrganizationSwitcher />
+          {user && <span className="hidden sm:inline truncate max-w-[240px]">{user.email}</span>}
+        </div>
       </header>
 
-      {/* Menu Bar */}
-      <nav className="win-border-raised bg-background border-t-0 flex w-full items-center px-1 py-[2px] gap-0 overflow-x-auto">
-        {navItems.map((item) => {
-          const isActive =
-            location.pathname === item.path ||
-            (item.path !== '/' && location.pathname.startsWith(item.path));
-
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              className={`flex shrink-0 items-center gap-1 px-3 py-1 text-win-body hover:bg-primary/10 ${
-                isActive ? 'win-border-sunken bg-secondary' : ''
-              }`}
-            >
-              <item.icon size={12} strokeWidth={1.5} />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+      {/* On a phone the Start menu holds these */}
+      <div className="hidden sm:flex win-border-raised bg-background border-t-0 w-full items-center px-1 py-[2px] gap-1">
+        <nav aria-label="Main" className="flex items-center">
+          {NAV_ITEMS.map((item) => {
+            const active = isActivePath(location.pathname, item.path);
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                aria-current={active ? 'page' : undefined}
+                className={`flex shrink-0 items-center gap-1 px-2 md:px-3 min-h-[26px] text-win-body border-2 border-transparent hover:bg-primary/10 ${
+                  active ? 'win-border-sunken bg-secondary' : ''
+                }`}
+              >
+                <item.icon size={12} strokeWidth={1.5} aria-hidden="true" />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
         <div className="flex-1" />
-        <div className="hidden sm:block">
-          <GlobalSearch />
-        </div>
-        <Button
-          className="!min-w-0 !px-2 !py-1 flex shrink-0 items-center gap-1 ml-2"
-          onClick={handleLogout}
+        <button
+          className="win-input hidden md:flex items-center gap-2 min-h-[26px] w-[200px] text-muted-foreground"
+          onClick={() => setRunning(true)}
         >
-          <LogOut size={12} strokeWidth={1.5} />
+          <Search size={12} strokeWidth={1.5} aria-hidden="true" />
+          <span>Find anything</span>
+          <kbd className="ml-auto font-system">Ctrl K</kbd>
+        </button>
+        <Button
+          className="!min-w-0 !px-2 min-h-[26px] flex shrink-0 items-center gap-1"
+          onClick={() => logout()}
+        >
+          <LogOut size={12} strokeWidth={1.5} aria-hidden="true" />
           <span>Logout</span>
         </Button>
-      </nav>
+      </div>
 
       {/* A demo deployment says so: see docs/operations.md */}
       {demoBanner && (
@@ -99,19 +97,12 @@ export const AppLayout = ({ children }: AppLayoutProps) => {
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="flex-1 w-full min-w-0 p-win-sm overflow-auto">{children}</main>
+      <main id="content" tabIndex={-1} className="flex-1 w-full min-w-0 p-win-sm outline-none">
+        {children}
+      </main>
 
-      {/* Status Bar */}
-      <footer className="win-border-raised bg-background min-h-[20px] flex w-full items-center px-2 gap-4 border-t-0">
-        <div className="win-border-sunken flex-1 px-2 py-[1px] text-win-small">Ready</div>
-        <div className="hidden sm:block win-border-sunken px-2 py-[1px] text-win-small w-[140px]">
-          {new Date().toLocaleDateString()}
-        </div>
-        <div className="win-border-sunken px-2 py-[1px] text-win-small w-[80px] text-center">
-          v1.0.0
-        </div>
-      </footer>
+      <Taskbar onRun={() => setRunning(true)} onLogout={() => logout()} />
+      {running && <RunDialog onClose={closeRun} />}
     </div>
   );
 };

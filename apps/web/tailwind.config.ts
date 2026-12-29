@@ -20,12 +20,13 @@ export default {
     extend: {
       fontFamily: {
         system: ['system-ui', 'Segoe UI', 'Tahoma', 'Arial', 'sans-serif'],
+        display: ['Pixelify Sans', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         'win-title': ['16px', { lineHeight: '1.2', fontWeight: '600' }],
         'win-section': ['14px', { lineHeight: '1.2', fontWeight: '600' }],
         'win-body': ['12px', { lineHeight: '1.3' }],
-        'win-small': ['11px', { lineHeight: '1.2' }],
+        'win-small': ['12px', { lineHeight: '1.3' }],
       },
       spacing: {
         'win-xs': '4px',
@@ -48,6 +49,7 @@ export default {
         'win-title-active': 'hsl(var(--win-title-active))',
         'win-title-inactive': 'hsl(var(--win-title-inactive))',
         'win-title-text': 'hsl(var(--win-title-text))',
+        desktop: 'hsl(var(--desktop))',
         info: 'hsl(var(--info))',
         success: 'hsl(var(--success))',
         warning: 'hsl(var(--warning))',

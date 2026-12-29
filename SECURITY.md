@@ -112,15 +112,15 @@ Only the latest release receives security fixes.
 - **Configure SMTP.** Without it, production refuses to send verification and invite links
   instead of logging them.
 - **Watch the audit log** for `secret.revealed`, `env.exported`, `login.locked` and role changes.
-- **Run the dependency scan.** CI runs `govulncheck`, `npm audit` and `cargo audit` on every push
-  and weekly; run `make audit` before deploying.
+- **Run the dependency scan.** CI runs `govulncheck`, `npm audit` and `cargo audit` on pull
+  requests, on `main` and weekly; run `make audit` before deploying.
 
 ## Rotating keys and credentials
 
 | What | When | How |
 |------|------|-----|
 | Master key (`MASTER_KEK`) | Periodically, or if the key may have been exposed | Follow [Rotating the Master Key](README.md#rotating-the-master-key): add the new key as the next version, restart, run `make rotate-kek`, then remove the old key. Secret values are not re-encrypted; only data keys are re-wrapped. |
-| A vault's data key | If the vault's data and the master key may both have been exposed | `POST /vaults/{id}/rotate-key` as an owner or admin. All values in the vault are re-encrypted in one transaction. |
+| A vault's data key | If the vault's data and the master key may both have been exposed | **Rotate Key** on the vault's page, or `POST /vaults/{id}/rotate-key`, as an owner or admin. All values in the vault are re-encrypted in one transaction. |
 | All vault data keys | After a master key exposure where encrypted data may also have been copied | Rotate the master key first, then rotate each vault's data key. |
 | JWT secret (`APP_JWT_SECRET`) | If it may have been exposed | Set a new value and restart. Existing access tokens stop working immediately; clients get new ones with their refresh token. |
 | Service tokens | Periodically, or if one may have leaked | Create a new token, update the pipeline, then revoke the old one. Its **Last used** date shows whether anything still depends on it. See [docs/ci-github-actions.md](docs/ci-github-actions.md#rotating-a-token). |

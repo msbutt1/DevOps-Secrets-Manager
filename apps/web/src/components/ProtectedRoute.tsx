@@ -6,18 +6,20 @@ interface ProtectedRouteProps {
   children: ReactNode;
 }
 
+export const PageLoading = () => (
+  <div className="min-h-dvh bg-background flex items-center justify-center">
+    <div className="win-panel p-4 text-win-body" role="status">
+      Loading...
+    </div>
+  </div>
+);
+
 export const ProtectedRoute = ({ children }: ProtectedRouteProps) => {
   const { isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="win-panel p-4">
-          <div className="text-win-body">Loading...</div>
-        </div>
-      </div>
-    );
+    return <PageLoading />;
   }
 
   if (!isAuthenticated) {
