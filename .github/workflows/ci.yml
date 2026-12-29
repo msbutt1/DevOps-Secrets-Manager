@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # Branches are checked through their pull request, so each commit runs once
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,11 +16,16 @@ concurrency:
 
 jobs:
   api:
-    name: API (Go)
+    name: API (Go, PostgreSQL ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version Compose ships and the newest one, which managed databases move to first
+        postgres: ['17.12', '19.0']
     services:
       postgres:
-        image: postgres:17.11-alpine
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -50,7 +58,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Install dependencies

@@ -149,7 +149,7 @@ lint-cli:
 .PHONY: audit audit-api audit-web audit-cli
 audit: audit-api audit-web audit-cli ## Scan dependencies for known vulnerabilities
 
-GOVULNCHECK_VERSION ?= v1.1.4
+GOVULNCHECK_VERSION ?= v1.11.0
 CARGO_AUDIT_VERSION ?= 0.22.2
 
 audit-api:

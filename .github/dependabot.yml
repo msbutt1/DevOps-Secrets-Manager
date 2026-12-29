@@ -1,5 +1,6 @@
 # Weekly update pull requests. Minor and patch updates are grouped per ecosystem to keep the
-# number of PRs manageable; security updates are always raised on their own.
+# number of PRs manageable; security updates are always raised on their own. Major versions that
+# need a planned migration are ignored here, with the reason next to each.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -19,6 +20,22 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # openapi-typescript needs the TypeScript 5 compiler API
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      # React and its types move together
+      - dependency-name: react
+        update-types: ['version-update:semver-major']
+      - dependency-name: react-dom
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/react'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/react-dom'
+        update-types: ['version-update:semver-major']
+      # Tailwind 4 replaces the config format
+      - dependency-name: tailwindcss
+        update-types: ['version-update:semver-major']
     commit-message:
       prefix: build(web)
 
@@ -45,6 +62,13 @@ updates:
       - /apps/web
     schedule:
       interval: weekly
+    groups:
+      docker:
+        patterns: ['*']
+    ignore:
+      # Odd nginx minors are the mainline branch; the image follows stable
+      - dependency-name: nginx
+        versions: ['1.31.x', '1.33.x']
     commit-message:
       prefix: build
 
@@ -52,5 +76,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # A new PostgreSQL major cannot open the existing data volume: it needs a dump and restore
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
     commit-message:
       prefix: build

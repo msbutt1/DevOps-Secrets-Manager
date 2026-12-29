@@ -20,7 +20,7 @@ a REST API and a single-binary CLI.
 
 ## Quick start
 
-Requires Go 1.25, Node.js 22, PostgreSQL 17 client and server binaries (`pg_ctl`, `initdb`,
+Requires Go 1.27, Node.js 26, PostgreSQL 17 client and server binaries (`pg_ctl`, `initdb`,
 `psql`) and, for the CLI, Rust.
 
 ```bash
@@ -111,7 +111,7 @@ without downtime — see [Security model](#security-model).
 
 | Component | Technology | Notes |
 |-----------|------------|-------|
-| API | Go 1.25, chi, pgx | REST, no ORM; integration tests run against a real database |
+| API | Go 1.27, chi, pgx | REST, no ORM; integration tests run against a real database |
 | Web | React 18, TypeScript, Vite 8, TanStack Query | Types generated from `docs/openapi.yaml` |
 | CLI | Rust, clap, reqwest | Single static binary |
 | Database | PostgreSQL 17 | Numbered SQL migrations, each with a down file |
@@ -397,7 +397,7 @@ skipped when it is not set. CI runs the same targets.
 The `Dependency scan` workflow runs the three scanners on every push and weekly, so newly
 published advisories fail a run even without code changes. `govulncheck` checks the standard
 library of the Go toolchain it runs with, so run it with the version in `go.mod`'s `toolchain`
-line (`GOTOOLCHAIN=go1.25.14 make audit-api`). Dependabot opens weekly update pull requests for
+line (`GOTOOLCHAIN=go1.27.5 make audit-api`). Dependabot opens weekly update pull requests for
 Go modules, npm packages, crates, GitHub Actions and Docker base images.
 
 ## Deployment
