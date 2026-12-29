@@ -15,8 +15,10 @@ RUN go mod download
 COPY apps/api/ ./apps/api/
 
 # Build a static binary; VERSION is reported by /health
-ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o server ./apps/api/cmd/server && \
+# On Render, where nobody passes it, the deployed commit is used instead.
+ARG VERSION=
+ARG RENDER_GIT_COMMIT=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION:-$RENDER_GIT_COMMIT}" -o server ./apps/api/cmd/server && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o keys ./apps/api/cmd/keys
 
 # Stage 2: Create minimal runtime image

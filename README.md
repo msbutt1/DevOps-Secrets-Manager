@@ -9,7 +9,7 @@ a REST API and a single-binary CLI.
 [WebApp Deployment](https://devops.msbutt.com/)
 
 
-![The dashboard: counts, alerts and recent activity](docs/images/dashboard.png)
+![The dashboard: counts, the secret health map, vaults and alerts](docs/images/dashboard.png)
 
 ## Contents
 
@@ -84,7 +84,7 @@ without downtime — see [Security model](#security-model).
 - Version history: every value a secret has had, restorable as a new version
 - Expiry and rotation dates, shown as badges, dashboard alerts and CLI warnings
 - Import and export a whole environment as a `.env` file, and copy keys between environments
-- Search key names across every vault you can read
+- Open any page, vault or secret by name with Ctrl+K
 
 **People and access**
 - Organizations with email invitations, and five vault roles: owner, admin, developer, on-call, viewer
@@ -102,7 +102,9 @@ without downtime — see [Security model](#security-model).
 **Operations**
 - An audit log of every reveal, export, change, key rotation, login and lockout, filterable by
   vault, action, person and date
-- A dashboard built from real counts: secrets, expiring values, overdue rotations, active users
+- A health map on the dashboard: one block per secret, marked expired, overdue, due soon, on
+  schedule or without a schedule, with a list view and full keyboard use
+- Counts, alerts and recent activity built from real data
 - Master key and per-vault data key rotation with no downtime
 - Rate limits, account lockout, security headers, structured JSON logs with request IDs, and
   dependency scanning in CI
@@ -272,7 +274,7 @@ dropped too early.
 ### Rotating a vault's data key
 
 If a vault's data may have been exposed (for example a database backup leaked together with the
-master key), an owner or admin can give the vault a new data key with
+master key), an owner or admin can give the vault a new data key with **Rotate Key** on its page or
 `POST /vaults/{id}/rotate-key`. Every secret value in the vault, including deleted ones, is
 re-encrypted in one transaction and the old key is discarded. Writes that race with the rotation
 wait for it and retry under the new key. The rotation is recorded as `vault.key_rotated`.
