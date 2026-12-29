@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
@@ -20,7 +20,7 @@ pub fn write_private(path: &Path, contents: &str) -> Result<()> {
 
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::{fs, os::unix::fs::PermissionsExt};
         // `mode` only applies when the file is created; tighten files that already existed
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
@@ -30,11 +30,11 @@ pub fn write_private(path: &Path, contents: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::fs;
 
-    #[cfg(unix)]
     #[test]
     fn creates_and_tightens_files_to_owner_only() {
         use std::os::unix::fs::PermissionsExt;

@@ -169,6 +169,7 @@ pub fn exit_code(status: ExitStatus) -> i32 {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn vars(items: &[(&str, &str)]) -> Vec<(String, String)> {
         items
             .iter()

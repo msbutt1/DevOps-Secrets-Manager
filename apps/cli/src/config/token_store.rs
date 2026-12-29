@@ -91,13 +91,13 @@ impl TokenStore {
 
     fn clear_keyring() -> Result<()> {
         let access_entry = Entry::new(SERVICE_NAME, ACCESS_TOKEN_KEY)?;
-        let _ = access_entry.delete_password();
+        let _ = access_entry.delete_credential();
 
         let refresh_entry = Entry::new(SERVICE_NAME, REFRESH_TOKEN_KEY)?;
-        let _ = refresh_entry.delete_password();
+        let _ = refresh_entry.delete_credential();
 
         let url_entry = Entry::new(SERVICE_NAME, API_URL_KEY)?;
-        let _ = url_entry.delete_password();
+        let _ = url_entry.delete_credential();
 
         Ok(())
     }
