@@ -81,10 +81,11 @@ describe('VaultPage', () => {
     await screen.findByText('ALPHA');
     fireEvent.click(box('ALPHA'));
     fireEvent.click(box('BRAVO'));
+    expect(screen.getByText(/^2 selected/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^PRODUCTION/i }));
     await screen.findByText('CHARLIE');
     expect(box('CHARLIE')).not.toBeChecked();
-    expect(screen.queryByRole('button', { name: /Delete (Selected|\d)/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ selected/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^DEVELOPMENT/i }));
     await screen.findByText('ALPHA');
@@ -101,7 +102,7 @@ describe('VaultPage', () => {
     await screen.findByText('DELTA');
     expect(filter()).toHaveValue('');
     expect(box('DELTA')).not.toBeChecked();
-    expect(screen.queryByRole('button', { name: /Delete (Selected|\d)/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ selected/)).not.toBeInTheDocument();
   });
 
   it('never shows the answer to a reveal that was closed before it arrived', async () => {

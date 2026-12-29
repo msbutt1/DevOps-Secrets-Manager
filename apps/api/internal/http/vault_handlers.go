@@ -118,7 +118,8 @@ func (h *VaultHandlers) HandleRotateKey(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	_ = h.auditService.Record(r.Context(), audit.Event{
+	// The key has changed even if the caller has gone, so the record must not depend on them
+	_ = h.auditService.Record(context.WithoutCancel(r.Context()), audit.Event{
 		UserID: claims.UserID, Action: audit.ActionVaultKeyRotated,
 		TargetType: "vault", TargetID: &vault.ID, TargetName: vault.Name,
 		OrganizationID: &vault.OrganizationID, VaultID: &vault.ID,
