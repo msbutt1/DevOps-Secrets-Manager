@@ -916,6 +916,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateSecretRequest' }
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -940,6 +941,7 @@ paths:
         permission. Audited once as `env.exported` with the key names.
       operationId: exportEnvironment
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -992,6 +994,7 @@ paths:
                 overwrite: { type: boolean, description: Update existing keys (default false) }
                 dry_run: { type: boolean, description: Only report what would happen (default false) }
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1034,6 +1037,7 @@ paths:
                 overwrite: { type: boolean }
                 dry_run: { type: boolean }
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -1123,6 +1127,7 @@ paths:
       security:
         - serviceToken: []
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1146,6 +1151,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateSecretRequest' }
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1180,6 +1186,7 @@ paths:
       description: Requires reveal permission (owner, admin or on-call). Every reveal is recorded in the audit log.
       operationId: revealSecret
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1225,6 +1232,7 @@ paths:
       description: Requires reveal permission. Audited as `secret.revealed` with the version number.
       operationId: revealSecretVersion
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1249,6 +1257,7 @@ paths:
         history is never rewritten. Requires write permission. Audited as `secret.restored`.
       operationId: restoreSecretVersion
       responses:
+        '503': { $ref: '#/components/responses/VaultBusy' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: The secret with its new current version
@@ -1571,6 +1580,14 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Not found, or the caller has no access to it (`not_found`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    VaultBusy:
+      description: The vault's data key is being rotated (`vault_busy`). Safe to try again after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

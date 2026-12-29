@@ -726,6 +726,9 @@ func (h *SecretHandlers) handleSecretError(w http.ResponseWriter, r *http.Reques
 		h.respondError(w, http.StatusConflict, "version_is_current", "That version is already the current value")
 	case errors.Is(err, secrets.ErrDuplicate):
 		h.respondError(w, http.StatusConflict, "duplicate", "Secret with this key already exists in the environment")
+	case errors.Is(err, secrets.ErrKeyChanged) && !errors.Is(err, secrets.ErrUndecryptable):
+		w.Header().Set("Retry-After", "1")
+		h.respondError(w, http.StatusServiceUnavailable, "vault_busy", "The vault's encryption key is being rotated. Try again in a moment.")
 	default:
 		h.logger.ErrorContext(r.Context(), "Unexpected secret error", slog.Any("error", err))
 		h.respondError(w, http.StatusInternalServerError, "internal_error", "An unexpected error occurred")

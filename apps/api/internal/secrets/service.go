@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/google/uuid"
@@ -111,7 +112,7 @@ func (s *secretService) CreateSecret(
 	}
 
 	var vault *vaults.Vault
-	err = retryOnKeyChange(func() error {
+	err = retryOnKeyChange(ctx, func() error {
 		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
 			return fmt.Errorf("failed to get vault: %w", err)
 		}
@@ -172,7 +173,7 @@ func (s *secretService) UpdateSecret(
 ) (*Secret, error) {
 	var secret *Secret
 	var vault *vaults.Vault
-	err := retryOnKeyChange(func() error {
+	err := retryOnKeyChange(ctx, func() error {
 		// Read again on every attempt: a data key rotation also replaces the stored ciphertext
 		var err error
 		if secret, err = s.secretRepo.GetByID(ctx, secretID); err != nil {
@@ -272,7 +273,7 @@ func (s *secretService) RevealSecret(ctx context.Context, secretID, requestedBy 
 	var secret *Secret
 	var vault *vaults.Vault
 	var plaintext []byte
-	err := retryOnKeyChange(func() error {
+	err := retryOnKeyChange(ctx, func() error {
 		var err error
 		if secret, err = s.secretRepo.GetByID(ctx, secretID); err != nil {
 			return fmt.Errorf("failed to get secret: %w", err)
@@ -315,7 +316,7 @@ func (s *secretService) ExportEnvironment(ctx context.Context, envID uuid.UUID, 
 	var vault *vaults.Vault
 	var values []KeyValue
 	var keys []string
-	err = retryOnKeyChange(func() error {
+	err = retryOnKeyChange(ctx, func() error {
 		var err error
 		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
 			return fmt.Errorf("failed to get vault: %w", err)
@@ -389,7 +390,7 @@ func (s *secretService) CopySecrets(ctx context.Context, sourceEnvID, targetEnvI
 	}
 
 	var pairs []KeyValue
-	err = retryOnKeyChange(func() error {
+	err = retryOnKeyChange(ctx, func() error {
 		secrets, err := s.secretRepo.ListByEnvironmentID(ctx, sourceEnvID)
 		if err != nil {
 			return fmt.Errorf("failed to list secrets: %w", err)
@@ -517,7 +518,7 @@ func (s *secretService) RevealVersion(ctx context.Context, secretID uuid.UUID, v
 	var secret *Secret
 	var vault *vaults.Vault
 	var plaintext []byte
-	err := retryOnKeyChange(func() error {
+	err := retryOnKeyChange(ctx, func() error {
 		var err error
 		if secret, vault, err = s.secretWithVault(ctx, secretID); err != nil {
 			return err
@@ -549,7 +550,7 @@ func (s *secretService) RevealVersion(ctx context.Context, secretID uuid.UUID, v
 func (s *secretService) RestoreVersion(ctx context.Context, secretID uuid.UUID, version int, restoredBy uuid.UUID) (*Secret, error) {
 	var secret *Secret
 	var vault *vaults.Vault
-	err := retryOnKeyChange(func() error {
+	err := retryOnKeyChange(ctx, func() error {
 		var err error
 		if secret, vault, err = s.secretWithVault(ctx, secretID); err != nil {
 			return err
@@ -603,18 +604,32 @@ func (s *secretService) secretWithVault(ctx context.Context, secretID uuid.UUID)
 	return secret, vault, nil
 }
 
-// maxKeyAttempts bounds how often a write is retried when a data key rotation races with it.
-const maxKeyAttempts = 3
+// A read or write that races with a data key rotation is tried again. The wait between attempts
+// doubles and is randomised, because a request that retries at once keeps meeting the next
+// rotation in a run of them. All attempts together wait at most about 1.3 seconds.
+const (
+	maxKeyAttempts  = 9
+	firstKeyBackoff = 5 * time.Millisecond
+)
 
-// retryOnKeyChange runs fn again when it fails because the vault's data key changed.
-func retryOnKeyChange(fn func() error) error {
-	var err error
-	for attempt := 0; attempt < maxKeyAttempts; attempt++ {
-		if err = fn(); !errors.Is(err, ErrKeyChanged) {
+// retryOnKeyChange runs fn again when it fails because the vault's data key changed. It gives up
+// with ErrKeyChanged after maxKeyAttempts, or with the context's error once that is done.
+func retryOnKeyChange(ctx context.Context, fn func() error) error {
+	backoff := firstKeyBackoff
+	for attempt := 1; ; attempt++ {
+		err := fn()
+		if !errors.Is(err, ErrKeyChanged) || attempt == maxKeyAttempts {
 			return err
 		}
+		timer := time.NewTimer(backoff/2 + rand.N(backoff/2))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff *= 2
 	}
-	return err
 }
 
 // encrypt encrypts a value under the vault's data key.
@@ -640,7 +655,7 @@ func (s *secretService) decrypt(vault *vaults.Vault, secret *Secret) ([]byte, er
 	}
 	plaintext, err := crypto.DecryptValue(secret.EncryptedValue, secret.Nonce, dek)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt secret %s: %w (%w)", secret.KeyName, err, ErrKeyChanged)
+		return nil, fmt.Errorf("%w %s: %w (%w)", ErrUndecryptable, secret.KeyName, err, ErrKeyChanged)
 	}
 	return plaintext, nil
 }

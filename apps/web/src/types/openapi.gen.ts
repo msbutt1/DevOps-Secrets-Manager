@@ -1683,6 +1683,16 @@ export interface components {
         'application/json': components['schemas']['Error'];
       };
     };
+    /** @description The vault's data key is being rotated (`vault_busy`). Safe to try again after `Retry-After` seconds. */
+    VaultBusy: {
+      headers: {
+        'Retry-After'?: number;
+        [name: string]: unknown;
+      };
+      content: {
+        'application/json': components['schemas']['Error'];
+      };
+    };
     /** @description A resource with that name already exists (`duplicate` or `conflict`) */
     Conflict: {
       headers: {
@@ -2876,6 +2886,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   exportEnvironment: {
@@ -2906,6 +2917,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   importEnvironment: {
@@ -2948,6 +2960,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   copySecrets: {
@@ -2996,6 +3009,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listServiceTokens: {
@@ -3103,6 +3117,7 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   updateSecret: {
@@ -3135,6 +3150,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   deleteSecret: {
@@ -3188,6 +3204,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listSecretVersions: {
@@ -3243,6 +3260,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   restoreSecretVersion: {
@@ -3280,6 +3298,7 @@ export interface operations {
         };
       };
       500: components['responses']['InternalError'];
+      503: components['responses']['VaultBusy'];
     };
   };
   listMembers: {
