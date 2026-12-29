@@ -379,18 +379,19 @@ func (s *secretService) CopySecrets(ctx context.Context, sourceEnvID, targetEnvI
 	if source.VaultID != target.VaultID {
 		return nil, ErrDifferentVaults
 	}
-	vault, err := s.vaultRepo.GetByID(ctx, source.VaultID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get vault: %w", err)
-	}
-
 	wanted := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		wanted[key] = true
 	}
 
 	var pairs []KeyValue
+	var vault *vaults.Vault
 	err = retryOnKeyChange(ctx, func() error {
+		// Read again on every attempt: it carries the data key
+		var err error
+		if vault, err = s.vaultRepo.GetByID(ctx, source.VaultID); err != nil {
+			return fmt.Errorf("failed to get vault: %w", err)
+		}
 		secrets, err := s.secretRepo.ListByEnvironmentID(ctx, sourceEnvID)
 		if err != nil {
 			return fmt.Errorf("failed to list secrets: %w", err)
