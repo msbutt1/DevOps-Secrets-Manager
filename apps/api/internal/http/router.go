@@ -148,6 +148,7 @@ func NewRouter(authHandlers *AuthHandlers, vaultHandlers *VaultHandlers, environ
 	r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/search", statsHandlers.HandleSearch)
 	r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/stats", statsHandlers.HandleStats)
 	r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/alerts", statsHandlers.HandleAlerts)
+	r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/health-map", statsHandlers.HandleHealthMap)
 
 	// Service tokens: revocation by users, reading by the token itself
 	r.With(authmiddleware.AuthMiddleware(jwtSecret)).Delete("/tokens/{id}", serviceTokenHandlers.HandleRevoke)

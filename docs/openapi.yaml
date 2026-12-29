@@ -1505,6 +1505,27 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /health-map:
+    get:
+      tags: [Dashboard]
+      summary: Expiry and rotation state of every secret
+      description: One entry per secret in accessible vaults, ordered by vault, environment and key name. Names and dates only, never values. At most 5000 entries; `total` counts all of them.
+      operationId: getHealthMap
+      parameters:
+        - name: organizationId
+          in: query
+          description: Only include this organization (snake_case `organization_id` is also accepted)
+          schema: { type: string, format: uuid }
+      responses:
+        '500': { $ref: '#/components/responses/InternalError' }
+        '200':
+          description: Secret health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthMap' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
 components:
   securitySchemes:
     serviceToken:
@@ -1598,6 +1619,30 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    HealthMap:
+      type: object
+      required: [secrets, total]
+      properties:
+        secrets:
+          type: array
+          items: { $ref: '#/components/schemas/HealthMapSecret' }
+        total: { type: integer }
+    HealthMapSecret:
+      type: object
+      required: [secret_id, key_name, vault_id, vault_name, environment_id, environment_name, state, expires_at, rotation_due_at]
+      properties:
+        secret_id: { type: string, format: uuid }
+        key_name: { type: string }
+        vault_id: { type: string, format: uuid }
+        vault_name: { type: string }
+        environment_id: { type: string, format: uuid }
+        environment_name: { type: string }
+        state:
+          type: string
+          enum: [expired, overdue, soon, ok, none]
+          description: The most urgent state. `soon` is an expiry within 14 days or a rotation due within 7; `none` has no expiry and no rotation interval.
+        expires_at: { type: string, format: date-time, nullable: true }
+        rotation_due_at: { type: string, format: date-time, nullable: true }
     Error:
       type: object
       required: [error, message]

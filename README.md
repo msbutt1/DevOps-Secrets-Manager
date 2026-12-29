@@ -222,6 +222,7 @@ development and nginx in Docker). `docs/openapi.yaml` describes every endpoint.
 | GET | `/audit` | Paginated, filterable audit log |
 | GET | `/search` | Find secrets by key name across accessible vaults |
 | GET | `/stats`, `/alerts` | Dashboard counts and alerts |
+| GET | `/health-map` | Expiry and rotation state of every secret you can see |
 | GET | `/health` | Database, schema version and uptime |
 
 ## Security model

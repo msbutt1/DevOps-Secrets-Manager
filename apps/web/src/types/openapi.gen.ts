@@ -1037,10 +1037,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/health-map': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Expiry and rotation state of every secret
+     * @description One entry per secret in accessible vaults, ordered by vault, environment and key name. Names and dates only, never values. At most 5000 entries; `total` counts all of them.
+     */
+    get: operations['getHealthMap'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    HealthMap: {
+      secrets: components['schemas']['HealthMapSecret'][];
+      total: number;
+    };
+    HealthMapSecret: {
+      /** Format: uuid */
+      secret_id: string;
+      key_name: string;
+      /** Format: uuid */
+      vault_id: string;
+      vault_name: string;
+      /** Format: uuid */
+      environment_id: string;
+      environment_name: string;
+      /**
+       * @description The most urgent state. `soon` is an expiry within 14 days or a rotation due within 7; `none` has no expiry and no rotation interval.
+       * @enum {string}
+       */
+      state: 'expired' | 'overdue' | 'soon' | 'ok' | 'none';
+      /** Format: date-time */
+      expires_at: string | null;
+      /** Format: date-time */
+      rotation_due_at: string | null;
+    };
     Error: {
       /**
        * @description Machine-readable code, e.g. not_found, forbidden, invalid_request
@@ -3546,6 +3590,32 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['DashboardAlert'][];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthorized'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  getHealthMap: {
+    parameters: {
+      query?: {
+        /** @description Only include this organization (snake_case `organization_id` is also accepted) */
+        organizationId?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Secret health */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HealthMap'];
         };
       };
       400: components['responses']['BadRequest'];
