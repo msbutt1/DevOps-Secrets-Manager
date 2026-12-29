@@ -20,13 +20,19 @@ export function describeHealth(secret: HealthMapSecret, now = Date.now()): strin
   if (state === 'expired' && expiresAt) return `Expired ${date(expiresAt)}`;
   if (state === 'overdue' && rotationDueAt) return `Rotation was due ${date(rotationDueAt)}`;
   const next = [
-    expiresAt && { at: expiresAt, text: 'Expires' },
-    rotationDueAt && { at: rotationDueAt, text: 'Rotation due' },
+    expiresAt && { at: expiresAt, text: 'Expires', past: 'Expired' },
+    rotationDueAt && { at: rotationDueAt, text: 'Rotation due', past: 'Rotation was due' },
   ]
-    .filter((entry): entry is { at: string; text: string } => !!entry)
-    .filter((entry) => new Date(entry.at).getTime() > now)
-    .sort((a, b) => a.at.localeCompare(b.at))[0];
-  return next ? `${next.text} ${date(next.at)}` : 'No expiry date or rotation interval';
+    .filter((entry): entry is { at: string; text: string; past: string } => !!entry)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+  if (!next) return 'No expiry date or rotation interval';
+  // The date can pass while the page is open, before the state is fetched again
+  return `${Date.parse(next.at) > now ? next.text : next.past} ${date(next.at)}`;
+}
+
+/** The same, for places where only colour would set "due soon" apart from "on schedule". */
+export function describeStatus(secret: HealthMapSecret): string {
+  return describeHealth(secret) + (secret.state === 'soon' ? ' (due soon)' : '');
 }
 
 export interface HealthVault {

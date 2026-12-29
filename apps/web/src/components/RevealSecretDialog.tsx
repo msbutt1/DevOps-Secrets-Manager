@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Panel } from '@/components/win95';
@@ -42,6 +42,9 @@ export const RevealSecretDialog = ({
     }
   }, [isOpen, expiresIn]);
 
+  const close = useRef(onClose);
+  close.current = onClose;
+
   // Countdown timer when secret is revealed
   useEffect(() => {
     if (!secretValue || !isOpen) return;
@@ -54,7 +57,7 @@ export const RevealSecretDialog = ({
     const check = () => {
       const remaining = Math.ceil((deadline - Date.now()) / 1000);
       setCountdown(Math.max(remaining, 0));
-      if (remaining <= 0) onClose();
+      if (remaining <= 0) close.current();
     };
     const timer = setInterval(check, 1000);
     document.addEventListener('visibilitychange', check);
@@ -63,7 +66,7 @@ export const RevealSecretDialog = ({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [secretValue, isOpen, onClose, expiresIn]);
+  }, [secretValue, isOpen, expiresIn]);
 
   const handleCopy = useCallback(async () => {
     if (!secretValue) return;

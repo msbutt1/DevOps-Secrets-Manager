@@ -37,6 +37,16 @@ instance at `devops.msbutt.com` on Render, Neon, Resend and Cloudflare Pages.
 - Writes that met a vault key rotation could fail with a 500 when rotations kept coming. They now
   retry for longer, and answer `503 vault_busy` with `Retry-After` if the vault stays busy
 - Migrations failed to load on Windows
+- Selected secrets stayed selected after switching vault or environment, so a bulk delete could
+  remove secrets other than the ones on screen
+- A slow reveal could show one secret's value under another secret's name
+- Refreshing the page's data restarted the countdown that hides a revealed value
+- Earlier values revealed from the history now hide themselves too
+- Copying secrets between environments could fail while the vault key was being rotated
+- Rotating the key of a very large vault could lose its answer after 15 seconds
+- Signing out clears cached vault data, and failed saves and deletes are reported on screen
+- `APP_EDGE_TOKEN` was not passed to the API by Docker Compose
+- A deployment waits for the checks, and for the API to report the commit being deployed
 
 ### Security
 

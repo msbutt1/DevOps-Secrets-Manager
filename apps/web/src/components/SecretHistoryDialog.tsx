@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { History, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/win95';
@@ -23,22 +23,51 @@ export const SecretHistoryDialog = ({
   const dialogRef = useDialog<HTMLDivElement>(true, onClose);
   const { data: versions = [], isLoading, error } = useSecretVersions(secret.id);
   const restore = useRestoreSecretVersion();
-  const [revealed, setRevealed] = useState<{ version: number; value: string } | null>(null);
+  const [revealed, setRevealed] = useState<{
+    version: number;
+    value: string;
+    hideAt: number;
+  } | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Counts reveals and restores, so a late answer cannot replace a newer one
+  const request = useRef(0);
+
+  // Hidden again at a fixed time, like a current value
+  useEffect(() => {
+    if (!revealed) return;
+    const check = () => {
+      if (Date.now() >= revealed.hideAt) setRevealed(null);
+    };
+    const timer = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [revealed]);
+
   const reveal = async (version: number) => {
+    const current = ++request.current;
     setActionError(null);
     try {
       const result = await secretsApi.revealVersion(secret.id, version);
-      setRevealed({ version, value: result.value });
+      if (current !== request.current) return;
+      setRevealed({
+        version,
+        value: result.value,
+        hideAt: Date.now() + (result.expiresIn ?? 30) * 1000,
+      });
     } catch (err) {
+      if (current !== request.current) return;
       setActionError(err instanceof Error ? err.message : 'Could not reveal the value');
     }
   };
 
   const doRestore = async (version: number) => {
+    request.current += 1;
     setActionError(null);
     try {
       const updated = await restore.mutateAsync({ id: secret.id, version });

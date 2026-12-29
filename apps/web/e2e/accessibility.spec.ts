@@ -51,6 +51,30 @@ test('the signed-in pages and dialogs have no accessibility violations', async (
   await page.getByRole('button', { name: 'Create Secret' }).click();
   expect(await violations(page), 'on the vault page').toEqual([]);
 
+  await page.getByRole('button', { name: 'Rotate Key' }).click();
+  const rotate = page.getByRole('dialog', { name: 'Rotate Vault Key' });
+  expect.soft(await violations(page), 'in the rotate key dialog').toEqual([]);
+  await rotate.getByRole('textbox').fill(vaultName);
+  await rotate.getByRole('button', { name: 'Rotate Key' }).click();
+  await expect(rotate.getByRole('status')).toContainText('re-encrypted');
+  expect.soft(await violations(page), 'after rotating the key').toEqual([]);
+  await rotate.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByRole('link', { name: 'Dashboard' }).first().click();
+  await expect(page.locator('.health-block')).toHaveCount(1);
+  expect.soft(await violations(page), 'on the dashboard map').toEqual([]);
+  await page.getByRole('button', { name: 'Show as list' }).click();
+  expect.soft(await violations(page), 'on the dashboard list').toEqual([]);
+
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('API_KEY');
+  await expect(page.getByRole('option', { name: /API_KEY/ })).toBeVisible();
+  expect.soft(await violations(page), 'in the run dialog').toEqual([]);
+  await page.getByRole('combobox').fill('nothing-matches-this');
+  await expect(page.getByText(/Nothing you can open matches/)).toBeVisible();
+  expect.soft(await violations(page), 'in the empty run dialog').toEqual([]);
+  await page.keyboard.press('Escape');
+
   await page.getByRole('link', { name: 'Audit Log' }).first().click();
   expect(await violations(page), 'on the audit log').toEqual([]);
   await page.getByRole('link', { name: 'Settings' }).first().click();

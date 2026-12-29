@@ -50,12 +50,6 @@ export function useDeleteSecret() {
   });
 }
 
-export function useRevealSecret() {
-  return useMutation({
-    mutationFn: (id: string) => secretsApi.reveal(id),
-  });
-}
-
 export function useSecretVersions(secretId: string | undefined) {
   return useQuery({
     queryKey: secretKeys.versions(secretId ?? ''),

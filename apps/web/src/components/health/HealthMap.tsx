@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, SyntheticEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Grid3x3 } from 'lucide-react';
@@ -7,7 +7,7 @@ import {
   HEALTH_STATES,
   byUrgency,
   countByState,
-  describeHealth,
+  describeStatus,
   groupByVault,
   secretPath,
 } from '@/lib/health-map';
@@ -17,7 +17,7 @@ import type { HealthMap as HealthMapData, HealthMapSecret, HealthState } from '@
 const MAX_LIST_ROWS = 200;
 
 const blockLabel = (s: HealthMapSecret) =>
-  `${s.keyName}, ${s.vaultName} / ${s.environmentName}: ${describeHealth(s)}`;
+  `${s.keyName}, ${s.vaultName} / ${s.environmentName}: ${describeStatus(s)}`;
 
 /** Memoized: moving the pointer changes the readout below, not up to 5000 blocks. */
 const VaultRows = memo(({ vaults }: { vaults: HealthVault[] }) => (
@@ -58,6 +58,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
   const [view, setView] = useState<'map' | 'list'>('map');
   const [pointed, setPointed] = useState<string | null>(null);
   const mapRef = useRef<HTMLUListElement>(null);
+  const tabStop = useRef<HTMLElement | null>(null);
 
   const vaults = useMemo(() => groupByVault(secrets), [secrets]);
   const counts = useMemo(() => countByState(secrets), [secrets]);
@@ -66,6 +67,17 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
     () => byUrgency(filter ? secrets.filter((s) => s.state === filter) : secrets),
     [secrets, filter],
   );
+
+  // A refresh can remove the block the arrow keys last reached, or add one before the first
+  useLayoutEffect(() => {
+    const blocks = mapRef.current?.querySelectorAll<HTMLElement>('.health-block');
+    if (!blocks?.length) return;
+    if (!tabStop.current?.isConnected) tabStop.current = blocks[0];
+    blocks.forEach((el) => {
+      const wanted = el === tabStop.current ? '0' : '-1';
+      if (el.getAttribute('tabindex') !== wanted) el.setAttribute('tabindex', wanted);
+    });
+  }, [vaults, view]);
 
   const attention = counts.expired + counts.overdue + counts.soon;
   const current = pointed ? byId.get(pointed) : undefined;
@@ -106,9 +118,8 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
     event.preventDefault();
     const next = moves[event.key]();
     if (!next) return;
-    mapRef.current
-      .querySelectorAll('.health-block[tabindex="0"]')
-      .forEach((el) => el.setAttribute('tabindex', '-1'));
+    tabStop.current?.setAttribute('tabindex', '-1');
+    tabStop.current = next;
     next.setAttribute('tabindex', '0');
     next.focus();
   };
@@ -180,7 +191,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
                             data-state={secret.state}
                             aria-hidden="true"
                           />
-                          {describeHealth(secret)}
+                          {describeStatus(secret)}
                         </span>
                       </td>
                     </tr>
@@ -199,7 +210,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
             {current ? (
               <>
                 <span className="font-mono font-semibold">{current.keyName}</span> in{' '}
-                {current.vaultName} / {current.environmentName}. {describeHealth(current)}.
+                {current.vaultName} / {current.environmentName}. {describeStatus(current)}.
               </>
             ) : (
               <>
@@ -207,7 +218,9 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
                   ? `Showing ${secrets.length} of ${total} secrets.`
                   : `${total} ${total === 1 ? 'secret' : 'secrets'} in ${vaults.length} ${vaults.length === 1 ? 'vault' : 'vaults'}.`}{' '}
                 {attention === 0
-                  ? 'None need attention.'
+                  ? secrets.length < total
+                    ? 'None of these need attention.'
+                    : 'None need attention.'
                   : `${attention} ${attention === 1 ? 'needs' : 'need'} attention.`}
               </>
             )}

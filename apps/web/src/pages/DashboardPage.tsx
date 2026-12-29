@@ -271,7 +271,8 @@ export const DashboardPage = () => {
                       </td>
                       <td className="px-2 py-1 text-center">{vault.secretCount || 0}</td>
                       <td className="px-2 py-1">
-                        <Link to={`/vaults/${vault.id}`}>
+                        {/* Repeats the name's link for pointer users only */}
+                        <Link to={`/vaults/${vault.id}`} tabIndex={-1} aria-hidden="true">
                           <ChevronRight size={14} strokeWidth={1.5} />
                         </Link>
                       </td>

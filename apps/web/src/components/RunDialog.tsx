@@ -73,7 +73,8 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
       path: `/vaults/${secret.vaultId}?env=${encodeURIComponent(secret.environmentName)}&q=${encodeURIComponent(secret.keyName)}`,
     })),
   ];
-  const index = Math.min(selected, targets.length - 1);
+  // Never negative: the list can be empty while a search runs
+  const index = Math.max(0, Math.min(selected, targets.length - 1));
 
   const open = (target?: Target) => {
     if (!target) return;

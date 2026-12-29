@@ -48,10 +48,6 @@ export const SettingsPage = () => {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setTimeout(() => {
-        setShowPasswordDialog(false);
-        setSuccess(false);
-      }, 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to change password');
     } finally {

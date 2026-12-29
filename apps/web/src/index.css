@@ -85,6 +85,28 @@
     @apply border-border;
   }
 
+  /* Keeps a focused control clear of the sticky header and taskbar */
+  html {
+    scroll-padding: 48px 0;
+  }
+
+  button,
+  a,
+  label,
+  select,
+  input {
+    touch-action: manipulation;
+  }
+
+  [role='dialog'] {
+    overscroll-behavior: contain;
+  }
+
+  table,
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+
   body {
     @apply bg-background text-foreground;
     font-family: system-ui, 'Segoe UI', Tahoma, Arial, sans-serif;
@@ -222,6 +244,18 @@
   }
 
   /* Taskbar */
+  .taskbar {
+    padding-bottom: max(2px, env(safe-area-inset-bottom));
+  }
+
+  /* A link that looks like a button */
+  a.win-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+
   .task-button {
     background: hsl(var(--background));
     display: flex;
@@ -270,6 +304,9 @@
   }
 
   .health-row {
+    /* Thousands of blocks stay cheap: rows out of view are not laid out */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 40px;
     display: grid;
     grid-template-columns: 1fr;
     gap: 4px;
@@ -366,6 +403,10 @@
   .landing {
     font-size: 15px;
     line-height: 1.55;
+  }
+
+  .landing :is(p, li, dd) {
+    text-wrap: pretty;
   }
 
   .landing main :is(p, li) > a {

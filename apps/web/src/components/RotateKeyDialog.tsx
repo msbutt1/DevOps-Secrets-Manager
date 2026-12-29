@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, Check, KeyRound } from 'lucide-react';
 import { Button, Input } from '@/components/win95';
+import { ApiRequestError } from '@/lib/api-client';
 import { useDialog } from '@/hooks/use-dialog';
 import { useRotateVaultKey } from '@/hooks/use-vaults';
 import type { Vault } from '@/types/api';
@@ -18,13 +19,10 @@ interface RotateKeyDialogProps {
 export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps) => {
   const rotate = useRotateVaultKey();
   const { isPending, isSuccess, error, data, reset } = rotate;
-  // Closing would not cancel the rotation, so the dialog stays until the server answers. The ref
-  // keeps this callback stable: useDialog moves focus again whenever it changes.
-  const pending = useRef(isPending);
-  pending.current = isPending;
-  const requestClose = useCallback(() => {
-    if (!pending.current) onClose();
-  }, [onClose]);
+  // Closing would not cancel the rotation, so the dialog stays until the server answers
+  const requestClose = () => {
+    if (!isPending) onClose();
+  };
   const dialogRef = useDialog<HTMLDivElement>(isOpen, requestClose);
   const [typed, setTyped] = useState('');
   const [filled, setFilled] = useState(0);
@@ -45,6 +43,8 @@ export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps
   }, [isPending]);
 
   if (!isOpen) return null;
+  // Only a clear refusal means nothing happened; a lost answer may hide a finished rotation
+  const refused = error instanceof ApiRequestError && error.status < 500;
   const done = isSuccess ? BLOCKS : filled;
 
   return (
@@ -96,13 +96,15 @@ export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps
               </span>
             )}
             {!isPending && !isSuccess && !error && 'Ready.'}
-            {error && 'The key was not changed.'}
+            {error && (refused ? 'The key was not changed.' : 'The result is unknown.')}
           </div>
 
           {error && (
             <p role="alert" className="flex items-start gap-2 text-warning">
               <AlertTriangle size={14} className="shrink-0 mt-[1px]" strokeWidth={1.5} />
-              {error.message}
+              {refused
+                ? error.message
+                : 'The server did not confirm the rotation, and it may still have finished. Look for a key rotation in the audit log before you try again.'}
             </p>
           )}
 

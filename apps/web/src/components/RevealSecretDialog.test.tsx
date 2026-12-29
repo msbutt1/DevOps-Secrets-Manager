@@ -96,4 +96,56 @@ describe('RevealSecretDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('this value expired');
     expect(screen.getByRole('button', { name: /Reveal Secret Value/ })).toBeEnabled();
   });
+
+  const revealed = (onClose: () => void) => (
+    <RevealSecretDialog
+      isOpen
+      secretName="API_KEY"
+      secretValue="sk_live_123"
+      expiresIn={30}
+      onClose={onClose}
+      onReveal={vi.fn()}
+    />
+  );
+
+  it('closes at the deadline even if the interval never ticked in between', () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    render(revealed(onClose));
+    const start = Date.now();
+
+    vi.setSystemTime(start + 29_000);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    vi.setSystemTime(start + 30_000);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // The vault page passes a new callback on every render
+  it('keeps the original deadline and calls the latest onClose', () => {
+    vi.useFakeTimers();
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender } = render(revealed(first));
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    rerender(revealed(latest));
+    expect(screen.getByText('10')).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(9_000);
+    });
+    expect(latest).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
 });

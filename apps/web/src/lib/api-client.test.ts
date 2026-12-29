@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiRequestError, authApi, clearTokens, isAuthenticated } from './api-client';
+import { ApiRequestError, authApi, clearTokens, isAuthenticated, statsApi } from './api-client';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -97,5 +97,30 @@ describe('auth token handling', () => {
       'Nope',
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('health map', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    clearTokens();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('resolves null when the API has no health map', async () => {
+    fetchMock.mockResolvedValueOnce(json(404, { error: 'not_found', message: 'Not found' }));
+    await expect(statsApi.healthMap('org1')).resolves.toBeNull();
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/health-map?');
+  });
+
+  it('rejects when the server fails', async () => {
+    fetchMock.mockResolvedValue(json(500, { error: 'internal', message: 'Boom' }));
+    await expect(statsApi.healthMap()).rejects.toMatchObject({ status: 500, message: 'Boom' });
   });
 });

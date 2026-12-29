@@ -87,7 +87,7 @@ export const Taskbar = ({ onRun, onLogout }: TaskbarProps) => {
   ];
 
   return (
-    <footer className="taskbar win-border-raised bg-background sticky bottom-0 z-40 flex w-full items-center gap-1 px-1 py-[2px] text-win-body">
+    <footer className="taskbar win-border-raised bg-background sticky bottom-0 z-40 flex w-full items-center gap-1 px-1 pt-[2px] text-win-body">
       <div ref={container} className="relative shrink-0">
         {open && (
           <div className="absolute bottom-full left-0 mb-[2px] win-menu flex p-[2px] w-[220px]">

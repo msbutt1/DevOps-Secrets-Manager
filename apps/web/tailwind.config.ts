@@ -26,7 +26,7 @@ export default {
         'win-title': ['16px', { lineHeight: '1.2', fontWeight: '600' }],
         'win-section': ['14px', { lineHeight: '1.2', fontWeight: '600' }],
         'win-body': ['12px', { lineHeight: '1.3' }],
-        'win-small': ['11px', { lineHeight: '1.2' }],
+        'win-small': ['12px', { lineHeight: '1.3' }],
       },
       spacing: {
         'win-xs': '4px',

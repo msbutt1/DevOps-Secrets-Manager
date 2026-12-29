@@ -46,4 +46,19 @@ describe('useDialog', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
   });
+
+  it('leaves focus alone on a new onClose and calls the latest one on Escape', () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender } = render(<Dialog onClose={first} />);
+    const last = screen.getByRole('button', { name: 'Last' });
+    last.focus();
+
+    rerender(<Dialog onClose={latest} />);
+    expect(last).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(first).not.toHaveBeenCalled();
+  });
 });
