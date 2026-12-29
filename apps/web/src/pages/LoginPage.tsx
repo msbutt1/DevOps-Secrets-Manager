@@ -39,8 +39,8 @@ export const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[360px]">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
+      <div className="win-border-raised bg-background w-full max-w-[400px]">
         {/* Title Bar */}
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
@@ -67,7 +67,7 @@ export const LoginPage = () => {
                 strokeWidth={1.5}
               />
               <div>
-                <p className="text-win-body text-warning font-semibold">Authentication Failed</p>
+                <p className="text-win-body text-warning font-semibold">Could not log in</p>
                 <p className="text-win-small">{error}</p>
                 {needsVerification && (
                   <div className="mt-2">
@@ -121,23 +121,17 @@ export const LoginPage = () => {
                 Create an account
               </Link>
               <Button type="submit" disabled={isSubmitting || !email || !password}>
-                {isSubmitting ? 'Authenticating...' : 'Login'}
+                {isSubmitting ? 'Logging in...' : 'Login'}
               </Button>
             </div>
-
-            <p className="text-win-small pt-2">
-              <Link to="/legal" className="text-info hover:underline">
-                Privacy and terms
-              </Link>
-            </p>
           </form>
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary h-[18px] flex items-center px-2 border-t-0">
-          <span className="text-win-small text-muted-foreground">
-            Secure connection established
-          </span>
+        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
+          <Link to="/legal" className="text-win-small text-info hover:underline">
+            Privacy and terms
+          </Link>
         </div>
       </div>
     </div>

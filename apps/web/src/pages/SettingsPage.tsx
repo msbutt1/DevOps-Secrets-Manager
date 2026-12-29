@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useDialog } from '@/hooks/use-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/AppLayout';
 import { Panel, Button, Input } from '@/components/win95';
@@ -58,14 +59,15 @@ export const SettingsPage = () => {
     }
   };
 
-  const closeDialog = () => {
+  const closeDialog = useCallback(() => {
     setShowPasswordDialog(false);
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setError(null);
     setSuccess(false);
-  };
+  }, []);
+  const passwordDialogRef = useDialog<HTMLDivElement>(showPasswordDialog, closeDialog);
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return 'N/A';
@@ -85,10 +87,10 @@ export const SettingsPage = () => {
           <p className="text-win-body text-muted-foreground">Account information and preferences</p>
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-win-sm">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-win-sm">
           {/* Profile Panel */}
-          <div className="flex-1 min-w-0">
-            <Panel>
+          <div className="min-w-0">
+            <Panel className="h-full">
               <div className="flex items-center gap-2 mb-3">
                 <User size={14} strokeWidth={1.5} />
                 <h2 className="text-win-section font-semibold">Profile Information</h2>
@@ -116,14 +118,10 @@ export const SettingsPage = () => {
                 </div>
               </div>
             </Panel>
-
-            <div className="mt-win-sm">
-              <SessionsPanel />
-            </div>
           </div>
 
           {/* Security & Organizations */}
-          <div className="w-full lg:w-[320px] shrink-0 space-y-win-sm">
+          <div className="min-w-0 flex flex-col gap-win-sm">
             {/* Security Panel */}
             <Panel>
               <div className="flex items-center gap-2 mb-3">
@@ -150,7 +148,7 @@ export const SettingsPage = () => {
             </Panel>
 
             {/* Organizations Panel */}
-            <Panel>
+            <Panel className="flex-1">
               <div className="flex items-center gap-2 mb-3">
                 <Building size={14} strokeWidth={1.5} />
                 <h2 className="text-win-section font-semibold">Organizations</h2>
@@ -192,25 +190,31 @@ export const SettingsPage = () => {
             </Panel>
           </div>
         </div>
+
+        <SessionsPanel />
       </div>
 
       {/* Change Password Dialog */}
       {showPasswordDialog && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="win-border-raised bg-background w-full max-w-[360px]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-foreground/20" onClick={closeDialog} />
+          <div
+            ref={passwordDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="password-title"
+            className="relative z-10 win-border-raised bg-background w-full max-w-[400px] max-h-[90vh] overflow-auto animate-win-open"
+          >
             <div className="win-title-bar">
               <div className="flex items-center gap-2">
                 <Shield size={14} strokeWidth={1.5} />
-                <span>Change Password</span>
+                <span id="password-title">Change Password</span>
               </div>
-              <button onClick={closeDialog} className="text-win-small hover:bg-primary/20 px-2">
-                X
-              </button>
             </div>
 
             <div className="p-win-md">
               {success ? (
-                <div className="flex items-center gap-3 py-4">
+                <div role="status" className="flex items-center gap-3 py-4">
                   <Check size={24} className="text-success" strokeWidth={1.5} />
                   <div>
                     <p className="text-win-body">Password changed successfully!</p>
@@ -218,6 +222,9 @@ export const SettingsPage = () => {
                       Your other sessions have been signed out.
                     </p>
                   </div>
+                  <Button className="ml-auto" onClick={closeDialog}>
+                    Close
+                  </Button>
                 </div>
               ) : (
                 <form onSubmit={handleChangePassword} className="space-y-3">
@@ -242,6 +249,7 @@ export const SettingsPage = () => {
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       required
+                      autoComplete="current-password"
                       disabled={isSubmitting}
                     />
                   </div>
@@ -277,6 +285,7 @@ export const SettingsPage = () => {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       required
+                      autoComplete="new-password"
                       disabled={isSubmitting}
                     />
                   </div>

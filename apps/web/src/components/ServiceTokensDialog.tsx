@@ -163,7 +163,7 @@ export const ServiceTokensDialog = ({
             </Button>
           </form>
 
-          <div className="win-border-sunken bg-input overflow-x-auto">
+          <div className="relative win-border-sunken bg-input overflow-x-auto">
             {isLoading ? (
               <div className="px-2 py-3 text-center text-win-body text-muted-foreground">
                 Loading tokens...

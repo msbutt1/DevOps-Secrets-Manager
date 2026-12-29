@@ -13,7 +13,7 @@ const NotFound = () => {
   }, [location.pathname]);
 
   return (
-    <div className="min-h-screen bg-[#008080] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
       <div className="win-border-raised bg-background w-full max-w-[400px]">
         {/* Title Bar */}
         <div className="win-title-bar">

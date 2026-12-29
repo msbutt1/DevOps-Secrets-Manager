@@ -173,6 +173,10 @@ export type DashboardStats = Schema<'DashboardStats'>;
 export type DashboardAlert = Schema<'DashboardAlert'>;
 export type DashboardAlertType = DashboardAlert['type'];
 export type HealthStatus = Schema<'Health'>;
+export type HealthMap = Schema<'HealthMap'>;
+export type HealthMapSecret = Schema<'HealthMapSecret'>;
+export type HealthState = HealthMapSecret['state'];
+export type VaultKeyRotation = Schema<'VaultKeyRotation'>;
 
 // API Error
 export type ApiError = Schema<'Error'>;

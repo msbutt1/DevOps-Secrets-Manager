@@ -14,6 +14,13 @@ export function useDashboardAlerts(organizationId?: string) {
   });
 }
 
+export function useHealthMap(organizationId?: string) {
+  return useQuery({
+    queryKey: ['dashboard', 'health-map', { orgId: organizationId }],
+    queryFn: () => statsApi.healthMap(organizationId),
+  });
+}
+
 export function useDashboardStats(organizationId?: string) {
   return useQuery({
     queryKey: dashboardKeys.stats(organizationId),

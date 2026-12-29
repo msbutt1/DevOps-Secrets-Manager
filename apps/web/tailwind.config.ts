@@ -20,6 +20,7 @@ export default {
     extend: {
       fontFamily: {
         system: ['system-ui', 'Segoe UI', 'Tahoma', 'Arial', 'sans-serif'],
+        display: ['Pixelify Sans', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         'win-title': ['16px', { lineHeight: '1.2', fontWeight: '600' }],
@@ -48,6 +49,7 @@ export default {
         'win-title-active': 'hsl(var(--win-title-active))',
         'win-title-inactive': 'hsl(var(--win-title-inactive))',
         'win-title-text': 'hsl(var(--win-title-text))',
+        desktop: 'hsl(var(--desktop))',
         info: 'hsl(var(--info))',
         success: 'hsl(var(--success))',
         warning: 'hsl(var(--warning))',

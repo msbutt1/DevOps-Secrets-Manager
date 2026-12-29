@@ -7,8 +7,24 @@
    through Tailwind tokens (bg-background, text-muted-foreground and so on) rather than literal
    hex values in components. Text colours are chosen to reach 4.5:1 on the silver background. */
 
+@font-face {
+  font-family: 'Pixelify Sans';
+  src: url('/fonts/pixelify-sans-latin.woff2') format('woff2');
+  font-weight: 500 700;
+  font-display: swap;
+}
+
 @layer base {
   :root {
+    --desktop: 180 100% 25%; /* #008080 - behind windows on signed-out pages */
+
+    /* Secret health; every state also has its own pattern, so colour is never the only cue */
+    --health-expired: 0 100% 27%;
+    --health-overdue: 22 90% 38%;
+    --health-soon: 45 95% 55%;
+    --health-ok: 180 100% 25%;
+    --health-none: 0 0% 100%;
+
     /* Core system colors */
     --background: 0 0% 75%; /* #c0c0c0 - classic system gray */
     --background-secondary: 0 0% 83%; /* #d4d4d4 - lighter panel */
@@ -130,6 +146,7 @@
     padding: 4px 12px;
     font-size: 12px;
     min-width: 75px;
+    white-space: nowrap;
     text-align: center;
     cursor: pointer;
     transition: none;
@@ -148,23 +165,6 @@
   .win-button:focus-visible {
     outline: 1px dotted hsl(var(--foreground));
     outline-offset: -4px;
-  }
-
-  /* Small title bar buttons */
-  .win-title-button {
-    width: 16px;
-    height: 14px;
-    @apply win-border-raised;
-    background: hsl(var(--background));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    min-width: unset;
-  }
-
-  .win-title-button:active {
-    @apply win-border-sunken;
   }
 
   /* Input field */
@@ -215,16 +215,6 @@
     padding: 8px;
   }
 
-  /* Desktop icon text */
-  .win-icon-text {
-    color: hsl(0 0% 100%);
-    text-shadow: 1px 1px 1px hsl(0 0% 0%);
-    font-size: 11px;
-    text-align: center;
-    max-width: 70px;
-    word-wrap: break-word;
-  }
-
   /* Selected state */
   .win-selected {
     background: hsl(var(--primary));
@@ -232,11 +222,306 @@
   }
 
   /* Taskbar */
-  .win-taskbar {
-    @apply win-border-raised;
+  .task-button {
     background: hsl(var(--background));
-    height: 28px;
-    padding: 2px 4px;
+    display: flex;
+    flex: 0 1 160px;
+    min-width: 36px;
+    min-height: 26px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px;
+  }
+
+  .start-strip {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    background: hsl(var(--win-title-active));
+    color: hsl(var(--win-title-text));
+    font-weight: 600;
+    padding: 8px 4px;
+    margin-right: 2px;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 4px;
+    top: -60px;
+    z-index: 60;
+    padding: 6px 12px;
+    background: hsl(var(--input));
+    border: 2px solid hsl(var(--info));
+  }
+
+  .skip-link:focus {
+    top: 4px;
+  }
+
+  /* A button that stays pressed */
+  .win-toggle[aria-pressed='true'] {
+    @apply win-border-sunken;
+    background: hsl(var(--background-secondary));
+  }
+
+  /* Secret health */
+  .health-map {
+    max-height: 340px;
+    overflow: auto;
+  }
+
+  .health-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    padding: 8px;
+    border-bottom: 1px solid hsl(var(--border) / 0.5);
+  }
+
+  .health-row:last-child {
+    border-bottom: 0;
+  }
+
+  /* The faint cells are the free space of a disk map: room for more secrets */
+  .health-blocks {
+    --cell: 22px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    width: 100%;
+    width: round(down, 100% + 4px, var(--cell) + 4px);
+    background-color: hsl(0 0% 94%);
+    background-image:
+      linear-gradient(to right, transparent var(--cell), hsl(var(--input)) 0),
+      linear-gradient(to bottom, transparent var(--cell), hsl(var(--input)) 0);
+    background-size: calc(var(--cell) + 4px) calc(var(--cell) + 4px);
+  }
+
+  .health-block,
+  .health-swatch {
+    display: block;
+    flex: none;
+    border: 1px solid hsl(var(--border-darkest));
+    background-color: hsl(var(--health-none));
+  }
+
+  .health-block {
+    width: var(--cell);
+    height: var(--cell);
+  }
+
+  .health-swatch {
+    width: 14px;
+    height: 14px;
+  }
+
+  .health-block:hover,
+  .health-block:focus-visible {
+    outline: 2px solid hsl(var(--foreground));
+    outline-offset: 1px;
+  }
+
+  [data-state='expired']:is(.health-block, .health-swatch) {
+    background-color: hsl(var(--health-expired));
+    background-image:
+      linear-gradient(45deg, transparent 44%, #fff 44% 56%, transparent 56%),
+      linear-gradient(-45deg, transparent 44%, #fff 44% 56%, transparent 56%);
+  }
+
+  [data-state='overdue']:is(.health-block, .health-swatch) {
+    background-color: hsl(var(--health-overdue));
+    background-image: repeating-linear-gradient(45deg, transparent 0 3px, #fff 3px 5px);
+  }
+
+  [data-state='soon']:is(.health-block, .health-swatch) {
+    background-color: hsl(var(--health-soon));
+    background-image: radial-gradient(circle, #000 0 28%, transparent 30%);
+  }
+
+  [data-state='ok']:is(.health-block, .health-swatch) {
+    background-color: hsl(var(--health-ok));
+  }
+
+  .health-map[data-filter='expired'] .health-block:not([data-state='expired']),
+  .health-map[data-filter='overdue'] .health-block:not([data-state='overdue']),
+  .health-map[data-filter='soon'] .health-block:not([data-state='soon']),
+  .health-map[data-filter='ok'] .health-block:not([data-state='ok']),
+  .health-map[data-filter='none'] .health-block:not([data-state='none']) {
+    opacity: 0.18;
+  }
+
+  /* Vault key rotation: the block being written blinks between old and new */
+  .rotate-grid {
+    display: grid;
+    grid-template-columns: repeat(16, 14px);
+    justify-content: center;
+    gap: 4px;
+    padding: 12px;
+  }
+
+  .rotate-grid [data-head] {
+    background-color: hsl(var(--health-soon));
+  }
+
+  /* Public page */
+  .landing {
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .landing main :is(p, li) > a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .landing-h2 {
+    margin: 0 auto 24px;
+    max-width: 24ch;
+    text-align: center;
+    text-wrap: balance;
+    color: #fff;
+    font-family: 'Pixelify Sans', system-ui, sans-serif;
+    font-size: clamp(1.75rem, 4.5vw, 2.5rem);
+    font-weight: 600;
+    line-height: 1.1;
+  }
+
+  .landing-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    font-size: 15px;
+  }
+
+  header .landing-button {
+    min-height: 32px;
+    font-size: 13px;
+  }
+
+  .landing-link {
+    align-items: center;
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+
+  .landing-link:hover {
+    text-decoration: underline;
+  }
+
+  .scenario {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    font-size: 15px;
+  }
+
+  .scenario:has(input:checked) {
+    @apply win-border-sunken;
+    background: hsl(var(--input));
+    font-weight: 700;
+  }
+
+  .scenario:has(input:focus-visible) {
+    outline: 3px solid #fff;
+    outline-offset: 2px;
+  }
+
+  /* Windows inside windows; the inset is the same on all four sides at every depth */
+  .seal {
+    background: hsl(var(--background));
+  }
+
+  .seal-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    background: hsl(var(--win-title-active));
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+    transition: background-color 0.2s steps(3);
+  }
+
+  .seal[data-open='true'] > .seal-title {
+    background: hsl(var(--warning));
+  }
+
+  .seal-body {
+    padding: clamp(6px, 2.5vw, 20px);
+  }
+
+  /* A sealed layer is hatched, like a security envelope */
+  .seal[data-open='false'] > .seal-body {
+    background-image: repeating-linear-gradient(
+      45deg,
+      hsl(240 40% 45% / 0.35) 0 2px,
+      transparent 2px 8px
+    );
+  }
+
+  .seal-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 6px 10px;
+  }
+
+  .seal-row + .seal-row {
+    border-top: 1px solid hsl(var(--border) / 0.5);
+  }
+
+  .seal-value {
+    display: grid;
+    min-width: 0;
+  }
+
+  .seal-value > * {
+    grid-area: 1 / 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    transition: clip-path 0.45s steps(16);
+  }
+
+  .seal-cipher {
+    color: hsl(var(--muted-foreground));
+    clip-path: inset(0 0 0 0);
+  }
+
+  .seal-plain {
+    color: hsl(var(--warning));
+    font-weight: 700;
+    clip-path: inset(0 100% 0 0);
+  }
+
+  .seal[data-open='true'] > .seal-body > .seal-values .seal-cipher {
+    clip-path: inset(0 0 0 100%);
+  }
+
+  .seal[data-open='true'] > .seal-body > .seal-values .seal-plain {
+    clip-path: inset(0 0 0 0);
+  }
+
+  /* Reveal: the title bar runs empty as the value's time on screen runs out */
+  .drain {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .drain::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: hsl(0 0% 33%);
+    transform: scaleX(0);
+    transform-origin: right;
+    animation: drain var(--drain-seconds) linear forwards;
   }
 
   /* Start button */
@@ -259,14 +544,20 @@
   }
 
   .win-menu-item {
-    padding: 4px 16px;
+    padding: 4px 8px;
+    min-height: 26px;
     cursor: pointer;
     display: flex;
     align-items: center;
     gap: 8px;
   }
 
-  .win-menu-item:hover {
+  .win-menu-item:focus-visible {
+    outline: none;
+  }
+
+  .win-menu-item:hover,
+  .win-menu-item:focus {
     @apply win-selected;
   }
 
@@ -300,6 +591,34 @@
   }
 }
 
+@media (min-width: 640px) {
+  .health-row {
+    grid-template-columns: 160px 1fr;
+    align-items: center;
+    gap: 8px;
+  }
+}
+
+/* Fingers need more room than a pointer */
+@media (pointer: coarse) {
+  .win-button,
+  .win-start-button,
+  .task-button,
+  .win-menu-item,
+  .win-input {
+    min-height: 40px;
+  }
+
+  .health-blocks {
+    --cell: 28px;
+  }
+
+  .win-checkbox {
+    width: 20px;
+    height: 20px;
+  }
+}
+
 /* Respect the system setting: no opening or closing animations when motion is reduced */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -309,6 +628,11 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  /* The countdown in words remains */
+  .drain::before {
+    display: none;
   }
 }
 
@@ -324,6 +648,12 @@
 
   .animate-win-minimize {
     animation: win-minimize 0.2s ease-in forwards;
+  }
+}
+
+@keyframes drain {
+  to {
+    transform: scaleX(1);
   }
 }
 

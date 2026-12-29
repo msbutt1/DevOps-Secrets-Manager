@@ -59,7 +59,7 @@ export const SessionsPanel = () => {
       )}
       {notice && <p className="text-win-small text-success mb-2">{notice}</p>}
 
-      <div className="win-border-sunken bg-input overflow-x-auto">
+      <div className="relative win-border-sunken bg-input overflow-x-auto">
         <table className="w-full text-win-body">
           <thead>
             <tr className="bg-background text-left">

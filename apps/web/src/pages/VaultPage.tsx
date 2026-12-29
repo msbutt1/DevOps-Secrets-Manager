@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useParams, Link, useSearchParams } from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
 import { Panel, Button, Input } from '@/components/win95';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -14,7 +14,9 @@ import { CopySecretsDialog } from '@/components/CopySecretsDialog';
 import { formatDotenv } from '@/lib/dotenv';
 import { downloadText } from '@/lib/download';
 import { secretsApi } from '@/lib/api-client';
+import { rememberVault } from '@/lib/recent-vaults';
 import { rotationStatus } from '@/lib/rotation';
+import { RotateKeyDialog } from '@/components/RotateKeyDialog';
 import { ServiceTokensDialog } from '@/components/ServiceTokensDialog';
 import { EmptyState } from '@/components/EmptyState';
 import { RoleBadge } from '@/components/RoleBadge';
@@ -82,6 +84,7 @@ const formatDateTime = (dateStr: string) => {
 
 export const VaultPage = () => {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const [activeEnv, setActiveEnv] = useState<EnvironmentName>('');
   const [searchParams, setSearchParams] = useSearchParams();
   // A search result links here with the environment and key name it matched
@@ -100,11 +103,14 @@ export const VaultPage = () => {
   const [showCreateSecret, setShowCreateSecret] = useState(false);
   const [showCreateEnv, setShowCreateEnv] = useState(false);
   const [showEditVault, setShowEditVault] = useState(false);
+  const [showRotateKey, setShowRotateKey] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  const closeRotateKey = useCallback(() => setShowRotateKey(false), []);
 
   // Copy to clipboard state
   const [copyingSecretId, setCopyingSecretId] = useState<string | null>(null);
@@ -118,6 +124,11 @@ export const VaultPage = () => {
     refetch: refetchVault,
     isFetching: refetchingVault,
   } = useVault(id || '');
+
+  // Keep it one click away on the taskbar
+  useEffect(() => {
+    if (vault) rememberVault({ id: vault.id, name: vault.name });
+  }, [vault]);
 
   // Fetch environments for this vault
   const { data: environments = [], isLoading: envsLoading } = useEnvironments(id || '');
@@ -374,18 +385,27 @@ export const VaultPage = () => {
                 {formatDate(vault.createdAt)} — {vault.organizationName}
               </p>
             </div>
-            <div className="flex gap-1">
+            <div className="w-full sm:w-auto grid grid-cols-3 sm:flex gap-1">
               <PermissionGate permission="canManageMembers" userRole={vault.userRole}>
-                <Link to={`/vaults/${id}/access`}>
-                  <Button className="!min-w-0 shrink-0 flex items-center gap-1">
-                    <Users size={12} strokeWidth={1.5} />
-                    Members
-                  </Button>
-                </Link>
+                <Button
+                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                  onClick={() => navigate(`/vaults/${id}/access`)}
+                >
+                  <Users size={12} strokeWidth={1.5} />
+                  Members
+                </Button>
+                <Button
+                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                  onClick={() => setShowRotateKey(true)}
+                  title="Give this vault a new encryption key"
+                >
+                  <RefreshCw size={12} strokeWidth={1.5} />
+                  Rotate Key
+                </Button>
               </PermissionGate>
               <PermissionGate permission="canWrite" userRole={vault.userRole}>
                 <Button
-                  className="!min-w-0 shrink-0 flex items-center gap-1"
+                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                   onClick={() => setShowEditVault(true)}
                 >
                   <Pencil size={12} strokeWidth={1.5} />
@@ -461,17 +481,17 @@ export const VaultPage = () => {
               )}
 
               {/* Toolbar */}
-              <div className="p-2 flex flex-wrap items-center gap-2 border-b border-border">
+              <div className="p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 border-b border-border">
                 <Input
                   placeholder="Filter secrets..."
                   aria-label="Filter secrets by name"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  className="w-full sm:w-[200px]"
+                  className="col-span-2 sm:w-[200px]"
                 />
 
                 {selectedSecrets.size > 0 && (
-                  <div className="flex items-center gap-2 ml-2">
+                  <div className="col-span-2 flex items-center gap-2 sm:ml-2">
                     <span className="text-win-small text-muted-foreground">
                       {selectedSecrets.size} selected
                     </span>
@@ -487,11 +507,11 @@ export const VaultPage = () => {
                   </div>
                 )}
 
-                <div className="flex-1" />
+                <div className="hidden sm:block flex-1" />
 
                 <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowImport(true)}
                     disabled={!currentEnvId}
                   >
@@ -503,7 +523,7 @@ export const VaultPage = () => {
                 {ROLE_PERMISSIONS[vault?.userRole ?? 'viewer'].canWrite && (
                   <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
                     <Button
-                      className="!min-w-0 shrink-0 flex items-center gap-1"
+                      className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                       onClick={() => setShowCopy(true)}
                       disabled={!currentEnvId || environments.length < 2}
                       title="Copy values from another environment of this vault"
@@ -516,7 +536,7 @@ export const VaultPage = () => {
 
                 <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={handleExport}
                     disabled={!currentEnvId || exporting || secrets.length === 0}
                     title="Download every value in this environment as a .env file (audited)"
@@ -531,7 +551,7 @@ export const VaultPage = () => {
                   userRole={vault?.userRole || 'viewer'}
                 >
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowTokens(true)}
                     disabled={!currentEnvId}
                   >
@@ -542,7 +562,7 @@ export const VaultPage = () => {
 
                 <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
                   <Button
-                    className="!min-w-0 shrink-0 flex items-center gap-1"
+                    className="col-span-2 !min-w-0 shrink-0 flex items-center justify-center gap-1"
                     onClick={() => setShowCreateSecret(true)}
                     disabled={!currentEnvId}
                   >
@@ -574,7 +594,7 @@ export const VaultPage = () => {
                   )}
                 </div>
               ) : (
-                <div className="win-border-sunken bg-input m-2 overflow-x-auto">
+                <div className="relative win-border-sunken bg-input m-2 overflow-x-auto">
                   <table className="w-full min-w-[760px] text-win-body">
                     <thead>
                       <tr className="bg-secondary border-b border-border">
@@ -745,9 +765,8 @@ export const VaultPage = () => {
               {/* Status Bar */}
               <div className="px-2 py-1 border-t border-border text-win-small text-muted-foreground flex justify-between">
                 <span>
-                  {secrets.length} secret(s) in {activeEnv} environment
+                  {secrets.length} {secrets.length === 1 ? 'secret' : 'secrets'} in {activeEnv}
                 </span>
-                <span>Last sync: just now</span>
               </div>
             </>
           )}
@@ -925,6 +944,7 @@ export const VaultPage = () => {
           onClose={() => setShowTokens(false)}
         />
       )}
+      <RotateKeyDialog vault={vault} isOpen={showRotateKey} onClose={closeRotateKey} />
     </AppLayout>
   );
 };
