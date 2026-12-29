@@ -1,0 +1,4 @@
+# One line ending everywhere, so gofmt, Prettier and shell scripts behave the same on Windows
+* text=auto eol=lf
+*.png binary
+*.ico binary
