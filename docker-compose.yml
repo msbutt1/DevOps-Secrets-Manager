@@ -69,6 +69,9 @@ services:
       dockerfile: Dockerfile
       args:
         VITE_API_BASE_URL: /api
+        # Set both to show the public front page to signed-out visitors (docs/operations.md)
+        VITE_PUBLIC_SITE: ${VITE_PUBLIC_SITE:-false}
+        VITE_SITE_URL: ${VITE_SITE_URL:-}
     container_name: devops-secrets-web
     ports:
       - "3000:80"

@@ -145,3 +145,17 @@ If you put a public demo online, treat it as a throwaway:
   owner account for yourself. The demo user then cannot delete vaults or change members.
 - Keep the rate limits on (they are on by default) and leave `APP_ENV=production` so email links
   are never written to the logs.
+
+## The public front page
+
+By default the web app opens at its login page and asks search engines not to index it. An
+instance that introduces the project to visitors can turn on a front page at `/` instead:
+
+```bash
+VITE_PUBLIC_SITE=true VITE_SITE_URL=https://secrets.example.com npm run build
+```
+
+Signed-out visitors then see the front page at `/`, and `robots.txt` allows that page and nothing
+else. Signed-in users still get their dashboard there. `VITE_SITE_URL` fills in the canonical link
+and the share image; leave it out if you do not need them. Both are read when the app is built, so
+changing them needs a new build. With Docker Compose, set the same two names in `.env`.

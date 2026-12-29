@@ -52,6 +52,10 @@ jobs:
         working-directory: apps/web
       - run: npm run build
         working-directory: apps/web
+        env:
+          # This instance has a public front page; self-hosted builds open at the login page
+          VITE_PUBLIC_SITE: 'true'
+          VITE_SITE_URL: https://${{ vars.PUBLIC_URL }}
       - name: Publish
         uses: cloudflare/wrangler-action@v4
         with:

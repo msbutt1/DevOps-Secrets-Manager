@@ -17,6 +17,12 @@ COPY . .
 ARG VITE_API_BASE_URL=/api
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
+# "true" shows the public page at / instead of opening at the login page
+ARG VITE_PUBLIC_SITE=false
+ENV VITE_PUBLIC_SITE=${VITE_PUBLIC_SITE}
+ARG VITE_SITE_URL=
+ENV VITE_SITE_URL=${VITE_SITE_URL}
+
 # Build the application
 RUN npm run build
 
