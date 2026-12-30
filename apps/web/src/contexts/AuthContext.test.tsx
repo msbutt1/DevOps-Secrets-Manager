@@ -69,6 +69,16 @@ describe('restoring the session on page load', () => {
     expect(screen.getByText('the dashboard')).toBeInTheDocument();
   });
 
+  it('asks for a login when the account no longer exists', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/auth/refresh')
+        ? json(200, { access_token: 'a', expires_in: 900 })
+        : json(404, { error: 'user_not_found', message: 'User not found' }),
+    );
+    await show();
+    expect(screen.getByText('the login page')).toBeInTheDocument();
+  });
+
   it('says so when the server takes long, and still uses its answer', async () => {
     let answer = (_: Response) => {};
     fetchMock.mockImplementation((url: string) =>

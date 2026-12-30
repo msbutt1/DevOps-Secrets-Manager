@@ -80,7 +80,9 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       } catch (err) {
         const refused =
           err instanceof SessionEndedError ||
-          (err instanceof ApiRequestError && isSessionOver(err.status, err.code));
+          (err instanceof ApiRequestError &&
+            // The account may have been deleted since the session was refreshed
+            (isSessionOver(err.status, err.code) || err.code === 'user_not_found'));
         if (refused) {
           clearTokens();
         } else {
