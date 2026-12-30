@@ -176,6 +176,15 @@ describe('DashboardPage', () => {
     );
   });
 
+  it('gives a lower bound when the alerts did not load', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show(map, new Error('Down'));
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('At least 1 needs attention'),
+    );
+    expect((await attention()).getByText('at least 1')).toBeInTheDocument();
+  });
+
   it('says there are no alerts, not that nothing is due, with half the answer', async () => {
     vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
     show({ total: 6000, secrets: [map.secrets[1]] } as HealthMap, []);

@@ -270,6 +270,58 @@ describe('VaultPage', () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith('a-development'));
   });
 
+  it('deletes nothing when the confirmation is cancelled during the check', async () => {
+    const remove = vi.spyOn(environmentsApi, 'delete').mockResolvedValue(undefined as never);
+    show();
+    await screen.findByText('ALPHA');
+    const open = screen.getByRole('button', { name: /Delete Environment/ });
+    await waitFor(() => expect(open).toBeEnabled());
+    fireEvent.click(open);
+    const dialog = within(screen.getByRole('dialog'));
+    const same = await vi.mocked(secretsApi.list).getMockImplementation()!('a-development');
+    let finish!: (list: typeof same) => void;
+    vi.mocked(secretsApi.list).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'development' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete Environment' }));
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: 'Delete Environment' })).toBeDisabled(),
+    );
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await act(async () => finish(same));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('does not trust an old list that still has the environment a link names', async () => {
+    vi.mocked(environmentsApi.list).mockResolvedValue([
+      { id: 'a-development', name: 'development' },
+    ] as never);
+    show('/vaults/a?env=production&q=ALPHA', (client) =>
+      client.setQueryData(
+        ['environments', 'list', 'a'],
+        [
+          { id: 'a-development', name: 'development' },
+          { id: 'a-production', name: 'production' },
+        ],
+      ),
+    );
+    expect(await screen.findByText('This vault has no production environment')).toBeVisible();
+    expect(await screen.findByText('BRAVO')).toBeInTheDocument();
+    expect(filter()).toHaveValue('');
+  });
+
+  it('keeps the link for another try when the environments cannot be loaded', async () => {
+    vi.mocked(environmentsApi.list).mockRejectedValueOnce(new Error('Down'));
+    show('/vaults/a?env=production&q=CHARLIE', (client) =>
+      client.setQueryData(
+        ['environments', 'list', 'a'],
+        [{ id: 'a-development', name: 'development' }],
+      ),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Try Again' }));
+    expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+  });
+
   it('waits for a fresh list before giving up on the environment a link names', async () => {
     let finish!: (environments: never) => void;
     vi.mocked(environmentsApi.list).mockReturnValue(new Promise((resolve) => (finish = resolve)));

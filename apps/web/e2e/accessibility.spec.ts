@@ -35,6 +35,8 @@ test('the signed-in pages and dialogs have no accessibility violations', async (
   expect(await violations(page), 'on the dashboard').toEqual([]);
 
   await page.getByRole('link', { name: 'Vaults' }).first().click();
+  // The dashboard has a New Vault button too
+  await expect(page.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /New Vault/ }).click();
   expect(await violations(page), 'in the new vault dialog').toEqual([]);
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);

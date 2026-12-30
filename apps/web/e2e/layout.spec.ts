@@ -51,6 +51,8 @@ test('the console pages do not scroll sideways', async ({ page }) => {
     page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name }).click();
 
   await nav('Vaults');
+  // The dashboard has a New Vault button too
+  await expect(page.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /New Vault/ }).click();
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();

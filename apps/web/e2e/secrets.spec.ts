@@ -13,6 +13,8 @@ test('owner creates a vault and secret, reveals it and finds the reveal in the a
 
   // Create a vault
   await page.getByRole('link', { name: 'Vaults' }).first().click();
+  // The dashboard has a New Vault button too
+  await expect(page.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /New Vault/ }).click();
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();

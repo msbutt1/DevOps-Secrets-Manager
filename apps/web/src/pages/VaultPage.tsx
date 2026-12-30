@@ -124,6 +124,16 @@ const VaultView = ({ id }: { id: string }) => {
   const [revealExpiresIn, setRevealExpiresIn] = useState<number | undefined>(undefined);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [deleteEnvConfirm, setDeleteEnvConfirm] = useState(false);
+  const [deletingEnv, setDeletingEnv] = useState(false);
+  // Goes up when the confirmation is dismissed or the page is left, so that a check still running deletes nothing
+  const deleteEnvAttempt = useRef(0);
+  useEffect(
+    () => () => {
+      deleteEnvAttempt.current += 1;
+    },
+    [],
+  );
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [editSecret, setEditSecret] = useState<Secret | null>(null);
   const [showCreateSecret, setShowCreateSecret] = useState(false);
@@ -174,11 +184,12 @@ const VaultView = ({ id }: { id: string }) => {
     environments.find((e) => e.name === chosenEnv)?.name ?? environments[0]?.name ?? '';
 
   // Follow ?env= and ?q= from a link, then drop them from the address bar. A list kept from an
-  // earlier visit may not have the environment yet, so its answer only counts once it is refreshed
+  // earlier visit can miss a new environment or still hold a deleted one, so wait for a fresh one;
+  // showing another environment instead could hand over the wrong value for the same key
   const wantedEnv = searchParams.get('env');
   const wantedKey = searchParams.get('q');
   const linkFound = !wantedEnv || environments.some((e) => e.name === wantedEnv);
-  const linkPending = !linkFound && (envsLoading || refetchingEnvs);
+  const linkPending = !!wantedEnv && (envsLoading || refetchingEnvs || !!envsError);
   useEffect(() => {
     if ((!wantedEnv && !wantedKey) || linkPending) return;
     if (linkFound) {
@@ -311,6 +322,7 @@ const VaultView = ({ id }: { id: string }) => {
   );
 
   const handleBulkDelete = async () => {
+    setBulkDeleting(true);
     const ids = selected.map((s) => s.id);
     const failures: string[] = [];
     for (const id of ids) {
@@ -320,6 +332,7 @@ const VaultView = ({ id }: { id: string }) => {
         failures.push(allSecrets.find((s) => s.id === id)?.keyName ?? id);
       }
     }
+    setBulkDeleting(false);
     setBulkDeleteConfirm(false);
     setSelectedSecrets(new Set());
     if (failures.length > 0) {
@@ -339,8 +352,12 @@ const VaultView = ({ id }: { id: string }) => {
   const handleDeleteEnvironment = useCallback(async () => {
     if (!currentEnvId) return;
     // The confirmation named a number of secrets; it has to be the number there is now
+    const attempt = ++deleteEnvAttempt.current;
+    setDeletingEnv(true);
     const { data: now, isError } = await refetchSecrets();
+    if (attempt !== deleteEnvAttempt.current) return;
     if (isError || now?.length !== allSecrets.length) {
+      setDeletingEnv(false);
       toast({
         title: 'Nothing was deleted',
         description: isError
@@ -362,6 +379,8 @@ const VaultView = ({ id }: { id: string }) => {
         description: err instanceof Error ? err.message : 'Please try again',
         variant: 'destructive',
       });
+    } finally {
+      setDeletingEnv(false);
     }
   }, [
     currentEnvId,
@@ -433,7 +452,7 @@ const VaultView = ({ id }: { id: string }) => {
   );
 
   // Loading state
-  if (vaultLoading || envsLoading || linkPending) {
+  if (vaultLoading || envsLoading || (linkPending && !envsError)) {
     return (
       <AppLayout title="Vault" icon={Database} description={back}>
         <LoadingState type="table" rows={5} columns={6} />
@@ -442,7 +461,7 @@ const VaultView = ({ id }: { id: string }) => {
   }
 
   // Error state
-  if (vaultError || !vault || (envsError && environments.length === 0)) {
+  if (vaultError || !vault || (envsError && (environments.length === 0 || linkPending))) {
     return (
       <AppLayout title="Vault" icon={Database} description={back}>
         <ErrorMessage
@@ -1008,6 +1027,7 @@ const VaultView = ({ id }: { id: string }) => {
         confirmLabel="Delete"
         confirmText={allSecrets.find((s) => s.id === deleteConfirm)?.keyName}
         confirmTextLabel="key name"
+        isBusy={deleteSecretMutation.isPending}
         onConfirm={() => deleteConfirm && handleDelete(deleteConfirm)}
         onCancel={() => setDeleteConfirm(null)}
       />
@@ -1020,6 +1040,7 @@ const VaultView = ({ id }: { id: string }) => {
         confirmLabel="Delete"
         confirmText={`delete ${selected.length}`}
         confirmTextLabel="phrase"
+        isBusy={bulkDeleting}
         onConfirm={handleBulkDelete}
         onCancel={() => setBulkDeleteConfirm(false)}
       />
@@ -1032,8 +1053,13 @@ const VaultView = ({ id }: { id: string }) => {
         confirmLabel="Delete Environment"
         confirmText={activeEnv}
         confirmTextLabel="environment name"
+        isBusy={deletingEnv}
         onConfirm={handleDeleteEnvironment}
-        onCancel={() => setDeleteEnvConfirm(false)}
+        onCancel={() => {
+          deleteEnvAttempt.current += 1;
+          setDeletingEnv(false);
+          setDeleteEnvConfirm(false);
+        }}
       />
 
       {/* Create/Edit Secret Dialog */}

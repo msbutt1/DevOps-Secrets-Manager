@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   confirmText?: string;
   /** What the typed text names, shown in the prompt (default "name") */
   confirmTextLabel?: string;
+  /** The action has started; it must not start twice */
+  isBusy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -34,6 +36,7 @@ export const ConfirmDialog = ({
   cancelLabel = 'Cancel',
   confirmText,
   confirmTextLabel = 'name',
+  isBusy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) => {
@@ -90,7 +93,7 @@ export const ConfirmDialog = ({
           )}
 
           <div className="flex justify-end gap-2 mt-4 pt-2 border-t border-border">
-            <Button onClick={onConfirm} disabled={!canConfirm}>
+            <Button onClick={onConfirm} disabled={!canConfirm || isBusy}>
               {confirmLabel}
             </Button>
             <Button onClick={onCancel}>{cancelLabel}</Button>

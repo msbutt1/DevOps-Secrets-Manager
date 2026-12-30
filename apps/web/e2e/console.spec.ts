@@ -46,6 +46,8 @@ test.beforeAll(async ({ browser }) => {
   await login(page, email);
 
   await page.getByRole('link', { name: 'Vaults' }).first().click();
+  // The dashboard has a New Vault button too
+  await expect(page.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /New Vault/ }).click();
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
