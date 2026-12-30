@@ -67,8 +67,11 @@ echo "wrote $file ($(du -h "$file" | cut -f1)) and its checksum"
 
 # Keep the newest $KEEP dumps
 d='[0-9]'
-# The whole time stamp, so that "app" does not count the dumps of "app-reports" as its own
-ls -1t "$OUT_DIR/${DB_NAME}-"$d$d$d$d$d$d$d${d}T$d$d$d$d$d${d}Z*.sql.gz 2>/dev/null | tail -n "+$((KEEP + 1))" | while read -r old; do
+# The whole name, with and without the random part that older versions did not add, so that no
+# other database's dumps are counted, whatever that database is called
+own="$OUT_DIR/${DB_NAME}-"
+{ ls -1t "$own"$d$d$d$d$d$d$d${d}T$d$d$d$d$d${d}Z.sql.gz \
+  "$own"$d$d$d$d$d$d$d${d}T$d$d$d$d$d${d}Z-????????.sql.gz 2>/dev/null || true; } | tail -n "+$((KEEP + 1))" | while read -r old; do
   rm -f "$old" "$old.sha256"
   echo "removed $old"
 done

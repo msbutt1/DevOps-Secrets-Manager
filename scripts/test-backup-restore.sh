@@ -6,7 +6,7 @@
 #
 # Needs Go, curl, openssl and the PostgreSQL client tools matching the server. PGUSER must be
 # able to create databases and roles. It creates the databases ${DB_PREFIX}_src, _dst, _bad,
-# _own and _twice and the role ${DB_PREFIX}_owner, refuses to run if one exists, and drops only those.
+# _own, _twice and _large and the role ${DB_PREFIX}_owner, refuses to run if one exists, and drops only those.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,7 +14,7 @@ export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5433}" PGUSER="${PGUSER:-
 export PGPASSWORD="${PGPASSWORD:-}"
 prefix="${DB_PREFIX:-test_ops}"
 port="${API_PORT:-18089}"
-src="${prefix}_src" dst="${prefix}_dst" bad="${prefix}_bad" own="${prefix}_own" twice="${prefix}_twice"
+src="${prefix}_src" dst="${prefix}_dst" bad="${prefix}_bad" own="${prefix}_own" twice="${prefix}_twice" large="${prefix}_large"
 owner="${prefix}_owner"
 
 work="$(mktemp -d)"
@@ -156,10 +156,17 @@ ok "--force replaces the database, including tables the dump does not have"
 
 sql "$dst" "CREATE SCHEMA reports; CREATE VIEW reports.people AS SELECT id FROM users"
 refuses env DB_NAME="$dst" "$root/scripts/restore.sh" --force "$dump"
-grep -q 'also has other schemas (reports)' refused.log || fail "expected a refusal because of another schema"
+grep -q 'also has schema reports' refused.log || fail "expected a refusal because of another schema"
 [ "$(sql "$dst" "SELECT to_regclass('reports.people') IS NOT NULL")" = "t" ] || fail "a view in another schema was lost"
 sql "$dst" "DROP SCHEMA reports CASCADE"
 ok "--force does not reach into other schemas"
+
+new_db "$large"
+sql "$large" "SELECT lo_from_bytea(0, 'kept')" > /dev/null
+refuses env DB_NAME="$large" "$root/scripts/restore.sh" "$dump"
+refuses env DB_NAME="$large" "$root/scripts/restore.sh" --force "$dump"
+[ "$(sql "$large" "SELECT count(*) FROM pg_largeobject_metadata")" = "1" ] || fail "a large object was lost"
+ok "a database with large objects is refused"
 
 # Two at once: the slower one must find the database taken, not replace what the first restored
 new_db "$twice"
@@ -193,11 +200,12 @@ wait "$other"
 [ "$(find "$BACKUP_DIR" -name '*.sql.gz' | wc -l | tr -d ' ')" = "3" ] || fail "a simultaneous backup was lost"
 ok "two backups at once are both kept"
 
-touch -d '2020-01-01' "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz" "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz.sha256"
+touch -d '2020-01-01' "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz" "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz.sha256" \
+  "$BACKUP_DIR/$src-20200101T000000Z-20200101T000000Z-abcdefgh.sql.gz"
 sleep 1
 KEEP=1 DB_NAME="$src" "$root/scripts/backup.sh"
 left="$(ls "$BACKUP_DIR" | wc -l | tr -d ' ')"
-[ "$left" = "4" ] && [ ! -e "$dump.sha256" ] || fail "old dump or checksum not removed ($left files)"
+[ "$left" = "5" ] && [ ! -e "$dump.sha256" ] || fail "old dump or checksum not removed ($left files)"
 ok "old dumps are removed with their checksums, and those of other databases kept"
 
 echo "All backup and restore checks passed."

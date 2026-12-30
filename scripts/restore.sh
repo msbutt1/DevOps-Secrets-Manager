@@ -81,7 +81,7 @@ wrong_role="$(run_psql -tAc "
 
 # What the restore would replace: everything but the system's own objects and those of extensions
 objects_query="
-  SELECT count(*) FROM (
+  SELECT count(*) + (SELECT count(*) FROM pg_largeobject_metadata) FROM (
     SELECT c.oid, c.relnamespace AS ns FROM pg_class c
     UNION ALL SELECT p.oid, p.pronamespace FROM pg_proc p
     UNION ALL SELECT t.oid, t.typnamespace FROM pg_type t WHERE t.typtype IN ('d', 'e')
@@ -89,29 +89,31 @@ objects_query="
   JOIN pg_namespace n ON n.oid = o.ns
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e')"
-# Schemas that --force cannot answer for: the dump replaces its own, and dropping "public" takes
-# whatever depends on it
+# What --force cannot answer for: the dump replaces its own schemas and large objects, and dropping
+# "public" takes whatever depends on it. This application has neither.
 others_query="
-  SELECT string_agg(quote_ident(n.nspname), ', ' ORDER BY n.nspname) FROM pg_namespace n
-  WHERE n.nspname NOT IN ('public', 'information_schema') AND n.nspname !~ '^pg_'
-    AND NOT EXISTS (SELECT 1 FROM pg_depend d
-      WHERE d.classid = 'pg_namespace'::regclass AND d.objid = n.oid AND d.deptype = 'e')"
+  SELECT string_agg(name, ', ' ORDER BY name) FROM (
+    SELECT 'large objects' AS name WHERE EXISTS (SELECT 1 FROM pg_largeobject_metadata)
+    UNION ALL SELECT 'schema ' || quote_ident(n.nspname) FROM pg_namespace n
+    WHERE n.nspname NOT IN ('public', 'information_schema') AND n.nspname !~ '^pg_'
+  ) others"
 
 objects="$(run_psql -tAc "$objects_query" </dev/null)"
 
 # Two restores into one database take turns, and the checks are made again inside the transaction:
 # what they found above may have changed by the time the lock is held
 printf '%s\n' 'SET client_min_messages = warning;' \
-  "SELECT pg_advisory_xact_lock(hashtext('devops-secrets-manager restore'));" > "$work/restore.sql"
+  "SELECT pg_advisory_xact_lock(hashtext('devops-secrets-manager restore'));" \
+  "DO \$check\$ BEGIN
+     IF ($others_query) IS NOT NULL THEN
+       RAISE EXCEPTION 'the database also has %, which this could damage; restore into a new, empty database and switch to it', ($others_query);
+     END IF;
+   END \$check\$;" > "$work/restore.sql"
 if [ "$objects" != "0" ]; then
   $force || die "\"$DB_NAME\" is not empty ($objects objects); nothing was changed. Use --force to OVERWRITE it"
   echo "OVERWRITING database \"$DB_NAME\": everything in its public schema is replaced"
   # Dropped rather than left to the dump's --clean, which would keep tables the dump predates
-  printf '%s\n' "DO \$check\$ BEGIN
-       IF ($others_query) IS NOT NULL THEN
-         RAISE EXCEPTION 'the database also has other schemas (%), which this could damage; restore into a new, empty database and switch to it', ($others_query);
-       END IF;
-     END \$check\$;" 'DROP SCHEMA IF EXISTS public CASCADE;' \
+  printf '%s\n' 'DROP SCHEMA IF EXISTS public CASCADE;' \
     'CREATE SCHEMA public;' 'GRANT USAGE ON SCHEMA public TO PUBLIC;' >> "$work/restore.sql"
 else
   echo "Restoring into empty database \"$DB_NAME\""
