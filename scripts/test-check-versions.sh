@@ -41,5 +41,5 @@ expect fail "CLI is behind" v1.2.0
 tree 1.2.0 1.2.0 1.1.0
 expect fail "changelog is behind" v1.2.0
 
-ROOT= "$here/check-versions.sh" > /dev/null || { echo "  FAIL  this repository"; failures=$((failures + 1)); }
+ROOT='' "$here/check-versions.sh" > /dev/null || { echo "  FAIL  this repository"; failures=$((failures + 1)); }
 exit $((failures > 0))
