@@ -80,7 +80,11 @@ describe('auth token handling', () => {
     await expect(statsApi.get()).rejects.toThrow('offline');
     expect(isAuthenticated()).toBe(true);
 
-    fetchMock.mockResolvedValue(json(401, {}));
+    // An answer without a reason is not the API's
+    fetchMock.mockResolvedValueOnce(json(401, {})).mockResolvedValueOnce(json(404, {}));
+    await expect(statsApi.get()).rejects.toThrow('busy or restarting');
+
+    fetchMock.mockResolvedValue(json(401, { error: 'invalid_token', message: 'x' }));
     await expect(statsApi.get()).rejects.toThrow('Session expired');
     expect(isAuthenticated()).toBe(false);
   });

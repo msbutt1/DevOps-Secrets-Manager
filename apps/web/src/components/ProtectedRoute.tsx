@@ -1,7 +1,6 @@
 import { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
-import { Button } from '@/components/win95';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -28,9 +27,6 @@ export const ServerUnavailable = () => (
           It may be starting or busy. If you were logged in, you still are: this page opens as soon
           as the server answers.
         </p>
-        <div className="flex justify-end pt-3 mt-3 border-t border-border">
-          <Button onClick={() => window.location.reload()}>Try Now</Button>
-        </div>
       </div>
     </div>
   </main>

@@ -146,7 +146,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
       // Only an answer that says the session is over ends it; a busy or restarting server does not
       if (!(error instanceof SessionEndedError)) throw error;
       clearTokens();
-      throw new Error('Session expired. Please login again.');
+      throw error;
     }
   }
 
@@ -181,7 +181,11 @@ export const isTemporary = (status: number) =>
   status === 408 || status === 425 || status === 429 || status >= 500;
 
 /** The refresh cookie is missing, expired or revoked. */
-class SessionEndedError extends Error {}
+export class SessionEndedError extends Error {
+  constructor() {
+    super('Session expired. Please login again.');
+  }
+}
 
 // Exchanges the refresh cookie for a new access token (and a rotated cookie)
 async function refreshAccessToken(): Promise<AuthTokens> {
@@ -198,7 +202,12 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       await new Promise((resolve) => setTimeout(resolve, 200));
       response = await postRefresh();
     }
-    if (isTemporary(response.status)) {
+    // The API names the reason it refuses a session. An answer without one comes from something in
+    // front of the API, and says nothing about the session.
+    const reason = response.ok
+      ? undefined
+      : ((await response.json().catch(() => ({}))) as Partial<ApiError>).error;
+    if (!response.ok && (isTemporary(response.status) || !reason)) {
       throw new ApiRequestError(
         'The server is busy or restarting. Try again in a moment.',
         'unavailable',

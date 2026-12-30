@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, ReactNode 
 import type { User, LoginRequest } from '@/types/api';
 import {
   ApiRequestError,
+  SessionEndedError,
   authApi,
   onAuthChange,
   isAuthenticated as checkAuth,
@@ -77,7 +78,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           setUser(await authApi.me());
         }
       } catch (err) {
-        if (err instanceof ApiRequestError && !isTemporary(err.status)) {
+        const refused =
+          err instanceof SessionEndedError ||
+          // Any other code means that the API itself answered
+          (err instanceof ApiRequestError &&
+            !isTemporary(err.status) &&
+            !['unknown_error', 'unavailable'].includes(err.code));
+        if (refused) {
           clearTokens();
         } else {
           if (stopped) return;
