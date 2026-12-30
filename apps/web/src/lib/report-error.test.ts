@@ -2,12 +2,12 @@ import { ApiRequestError } from '@/lib/api-client';
 
 const origin = window.location.origin;
 const chrome = `TypeError: canary at ${origin}
-    at wE (${origin}/assets/index-Ab1_.js:1:200)
-    at async Object.onClick (${origin}/assets/index-Ab1_.js:2:30)
-    at ${origin}/assets/VaultPage-x.js:3:4
+    at wE (${origin}/assets/index-Ab1_xyz9.js:1:200)
+    at async Object.onClick (${origin}/assets/index-Ab1_xyz9.js:2:30)
+    at ${origin}/assets/VaultPage-CNotNXLM.js:3:4
     at evil (https://canary.example/assets/a.js:1:1)
     at inject (chrome-extension://canary/a.js:1:1)`;
-const firefox = `wE@${origin}/assets/index-Ab1_.js:1:200\n@${origin}/assets/VaultPage-x.js:3:4\n`;
+const firefox = `wE@${origin}/assets/index-Ab1_xyz9.js:1:200\n@${origin}/assets/VaultPage-CNotNXLM.js:3:4\n`;
 
 const withStack = (error: Error, stack: string) => Object.assign(error, { stack });
 
@@ -28,13 +28,13 @@ describe('report-error', () => {
 
   it('reads positions in its own scripts from Chrome and Firefox stacks', () => {
     expect(lib.framesOf(chrome)).toEqual([
-      { file: '/assets/index-Ab1_.js', line: 1, column: 200 },
-      { file: '/assets/index-Ab1_.js', line: 2, column: 30 },
-      { file: '/assets/VaultPage-x.js', line: 3, column: 4 },
+      { file: '/assets/index-Ab1_xyz9.js', line: 1, column: 200 },
+      { file: '/assets/index-Ab1_xyz9.js', line: 2, column: 30 },
+      { file: '/assets/VaultPage-CNotNXLM.js', line: 3, column: 4 },
     ]);
     expect(lib.framesOf(firefox)).toEqual([
-      { file: '/assets/index-Ab1_.js', line: 1, column: 200 },
-      { file: '/assets/VaultPage-x.js', line: 3, column: 4 },
+      { file: '/assets/index-Ab1_xyz9.js', line: 1, column: 200 },
+      { file: '/assets/VaultPage-CNotNXLM.js', line: 3, column: 4 },
     ]);
     expect(lib.framesOf(undefined)).toEqual([]);
   });

@@ -4,6 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/errorreport"
 )
@@ -15,9 +17,13 @@ const (
 
 var (
 	clientErrorName = regexp.MustCompile(`^(Error|(Aggregate|Eval|Range|Reference|Syntax|Type|URI)Error|DOMException)$`)
-	clientErrorPage = regexp.MustCompile(`^/[a-z-]{0,30}(/:id(/[a-z-]{1,30})?)?$`)
-	clientErrorFile = regexp.MustCompile(`^/assets/[A-Za-z0-9_.-]{1,100}\.js$`)
+	clientErrorFile = regexp.MustCompile(`^/assets/[A-Za-z0-9_-]{1,40}-[A-Za-z0-9_-]{8}\.js$`)
 )
+
+// clientErrorPages are the routes of the web app, as in its report-error.ts.
+var clientErrorPages = strings.Fields(`
+	/ /login /register /verify-email /invite /forgot-password /reset-password /legal /privacy
+	/terms /vaults /vaults/:id /vaults/:id/access /audit /organization /settings /unknown`)
 
 // handleClientError records a crash in the web app. Anyone can call it, signed in or not, so the
 // body is held to shapes that have no room for a message, an address or a secret, and the
@@ -29,7 +35,7 @@ func handleClientError(logger *slog.Logger) http.HandlerFunc {
 		if !decodeJSON(w, r, &report) {
 			return
 		}
-		valid := clientErrorName.MatchString(report.Name) && clientErrorPage.MatchString(report.Page) &&
+		valid := clientErrorName.MatchString(report.Name) && slices.Contains(clientErrorPages, report.Page) &&
 			len(report.Frames) <= maxClientErrorFrames
 		for _, f := range report.Frames {
 			valid = valid && clientErrorFile.MatchString(f.File) &&

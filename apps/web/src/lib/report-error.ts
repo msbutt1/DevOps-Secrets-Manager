@@ -11,7 +11,7 @@ interface Frame {
   column: number;
 }
 
-const ownScript = /^\/assets\/[A-Za-z0-9_.-]{1,100}\.js$/;
+const ownScript = /^\/assets\/[A-Za-z0-9_-]{1,40}-[A-Za-z0-9_-]{8}\.js$/;
 const stackLine = /^\s*(?:at\s+)?(?:async\s+)?.*?\s*[(@]?(https?:\/\/[^\s()]+?):(\d+):(\d+)\)?$/;
 
 /** The browser's own error types. Any other name was made up by someone's code. */

@@ -246,7 +246,7 @@ func TestIndependentErrorReportsExcludeRequestData(t *testing.T) {
 	if rec := post("/vaults/"+vaultID+"/envs", `{"name":"staging","description":"`+bodyCanary+`"}`); rec.Code != 500 {
 		t.Fatalf("fixture did not generate an API error, got HTTP %d", rec.Code)
 	}
-	const good = `{"name":"TypeError","page":"/vaults/:id","frames":[{"file":"/assets/index-Ab12.js","line":17,"column":23}]}`
+	const good = `{"name":"TypeError","page":"/vaults/:id","frames":[{"file":"/assets/index-Ab12xyz9.js","line":17,"column":23}]}`
 	if rec := post("/client-errors", good); rec.Code != 204 {
 		t.Errorf("valid browser report got HTTP %d, want 204", rec.Code)
 	}
@@ -256,7 +256,7 @@ func TestIndependentErrorReportsExcludeRequestData(t *testing.T) {
 	}
 	for _, body := range []string{
 		strings.Replace(good, "/vaults/:id", "/vaults/"+clientPageCanary, 1),
-		strings.Replace(good, "/assets/index-Ab12.js", "/home/"+clientFrameCanary+"/index.js", 1),
+		strings.Replace(good, "/assets/index-Ab12xyz9.js", "/home/"+clientFrameCanary+"/index.js", 1),
 	} {
 		if rec := post("/client-errors", body); rec.Code != 400 && rec.Code != 204 {
 			t.Errorf("browser report containing raw path got unexpected HTTP %d", rec.Code)
@@ -265,7 +265,7 @@ func TestIndependentErrorReportsExcludeRequestData(t *testing.T) {
 
 	reporter.Flush(3 * time.Second)
 	payload := envelopes.String()
-	for _, safe := range []string{"P0001", "/vaults/{vault_id}/envs", "TypeError", "index-Ab12.js"} {
+	for _, safe := range []string{"P0001", "/vaults/{vault_id}/envs", "TypeError", "index-Ab12xyz9.js"} {
 		if !strings.Contains(payload, safe) {
 			t.Errorf("reports did not include expected safe field %q", safe)
 		}
