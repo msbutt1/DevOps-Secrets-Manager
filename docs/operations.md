@@ -77,6 +77,31 @@ without it the data is unreadable.
 Test the restore on a schedule, not on the day you need it. A backup you have never restored is
 a hypothesis.
 
+## Checking the audit log
+
+Run this on a schedule, with the same `DATABASE_URL` and master keys as the API. It only reads,
+and the API can keep running:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit     # in the Docker image: ./keys verify-audit
+```
+
+It exits 0 and prints the head, or exits 1 and names the first entry that fails and how:
+`changed`, `missing`, `inserted` or `truncated`. Sequence 0 means the entries from before the
+chain, or the chain's own record. Keep each `Head:` value outside the database, and check that
+the log still contains it:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit --expect-head 1234:<hash>
+```
+
+[SECURITY.md](../SECURITY.md#tamper-evidence-in-the-audit-log) says what this cannot detect.
+
+**When upgrading to the first version with the chain**, stop the old API before the new one
+starts. An entry written by the old version after the chain has begun has no number, and
+verification reports it as `inserted` from then on. The same happens if you roll back to the old
+version and upgrade again.
+
 ## Monitoring
 
 The API serves `/health` without authentication:

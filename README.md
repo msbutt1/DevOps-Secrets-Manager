@@ -101,7 +101,8 @@ rotated without re-entering a value — see [Security model](#security-model).
 
 **Operations**
 - An audit log of every reveal, export, change, key rotation, login and lockout, filterable by
-  vault, action, person and date
+  vault, action, person and date, and checkable for tampering with
+  [`keys verify-audit`](docs/operations.md#checking-the-audit-log)
 - A health map on the dashboard: one block per secret, marked expired, overdue, due soon, on
   schedule or without a schedule, with a list view and full keyboard use
 - Counts, alerts and recent activity built from real data
@@ -264,8 +265,9 @@ master key can be replaced without re-encrypting secret values:
    `MASTER_KEK`, set `MASTER_KEK_VERSION=2`, and restart the API. New vaults use version 2;
    existing ones are still read with version 1.
 3. Run `make rotate-kek` (or `keys rotate-kek` in the API image). It re-wraps every vault's data
-   key, including deleted vaults, one vault per transaction; it is safe to run again if interrupted.
-4. When `make keys-status` shows no vault on version 1, remove it from `MASTER_KEK_PREVIOUS` and
+   key, including deleted vaults, one vault per transaction, and the audit log chain's key; it is
+   safe to run again if interrupted.
+4. When `make keys-status` shows nothing on version 1, remove it from `MASTER_KEK_PREVIOUS` and
    restart.
 
 The API refuses to start if any vault uses a version that is not configured, so a key cannot be
