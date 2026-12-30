@@ -1,18 +1,25 @@
 import { ApiRequestError } from '@/lib/api-client';
+import { DEMO_MODE } from '@/lib/site';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 const MAX_REPORTS = 5;
 const MAX_FRAMES = 30;
 
 interface Frame {
-  function: string;
   file: string;
   line: number;
   column: number;
 }
 
 const ownScript = /^\/assets\/[A-Za-z0-9_.-]{1,100}\.js$/;
-const stackLine = /^\s*(?:at\s+)?(?:async\s+)?(.*?)\s*[(@]?(https?:\/\/[^\s()]+?):(\d+):(\d+)\)?$/;
+const stackLine = /^\s*(?:at\s+)?(?:async\s+)?.*?\s*[(@]?(https?:\/\/[^\s()]+?):(\d+):(\d+)\)?$/;
+
+/** The browser's own error types. Any other name was made up by someone's code. */
+const errorTypes = new Set(
+  'Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError DOMException'.split(
+    ' ',
+  ),
+);
 
 const pages = new Set(
   [
@@ -26,7 +33,6 @@ const pages = new Set(
 /** The page's route, never the address itself: a mistyped or pasted path can hold anything. */
 export function pageOf(pathname: string): string {
   const page = pathname
-    .replace(/^\/demo(?=\/|$)/, '')
     .replace(/^$/, '/')
     .replace(/^\/vaults\/[^/]+/, '/vaults/:id')
     .replace(/(.)\/$/, '$1');
@@ -38,14 +44,13 @@ export function framesOf(stack: string | undefined, origin = window.location.ori
   const frames: Frame[] = [];
   for (const line of (stack ?? '').split('\n')) {
     const match = stackLine.exec(line);
-    if (!match || !match[2].startsWith(`${origin}/`)) continue;
-    const file = match[2].slice(origin.length);
+    if (!match || !match[1].startsWith(`${origin}/`)) continue;
+    const file = match[1].slice(origin.length);
     if (!ownScript.test(file)) continue;
     frames.push({
-      function: /^[\w$.<> ]{1,80}$/.test(match[1]) ? match[1] : '',
       file,
-      line: Number(match[3]),
-      column: Number(match[4]),
+      line: Number(match[2]),
+      column: Number(match[3]),
     });
     if (frames.length === MAX_FRAMES) break;
   }
@@ -67,6 +72,8 @@ const seen = new WeakSet<object>();
  * message, which can quote what someone typed or what the API answered.
  */
 export function reportError(error: unknown): void {
+  // The demo promises to send nothing
+  if (DEMO_MODE) return;
   if (!(error instanceof Error) || seen.has(error) || sent >= MAX_REPORTS) return;
   seen.add(error);
   if (error instanceof ApiRequestError || error.name === 'AbortError' || isStalePage(error)) return;
@@ -77,7 +84,7 @@ export function reportError(error: unknown): void {
     credentials: 'omit',
     keepalive: true,
     body: JSON.stringify({
-      name: /^[A-Z][A-Za-z]{0,39}$/.test(error.name) ? error.name : 'Error',
+      name: errorTypes.has(error.name) ? error.name : 'Error',
       page: pageOf(window.location.pathname),
       frames: framesOf(error.stack),
     }),

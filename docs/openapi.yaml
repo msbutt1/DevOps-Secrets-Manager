@@ -1788,7 +1788,7 @@ components:
       required: [name, page, frames]
       additionalProperties: false
       properties:
-        name: { type: string, description: The error's type, example: TypeError }
+        name: { type: string, enum: [Error, AggregateError, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError, DOMException], description: The error's type }
         page: { type: string, description: The page with IDs replaced, example: '/vaults/:id' }
         frames:
           type: array
@@ -1796,10 +1796,9 @@ components:
           description: The stack, innermost first
           items:
             type: object
-            required: [function, file, line, column]
+            required: [file, line, column]
             additionalProperties: false
             properties:
-              function: { type: string }
               file: { type: string, example: /assets/index-Ab12.js }
               line: { type: integer, minimum: 0 }
               column: { type: integer, minimum: 0 }

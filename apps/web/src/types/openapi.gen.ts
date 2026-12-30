@@ -1177,9 +1177,18 @@ export interface components {
     ClientError: {
       /**
        * @description The error's type
-       * @example TypeError
+       * @enum {string}
        */
-      name: string;
+      name:
+        | 'Error'
+        | 'AggregateError'
+        | 'EvalError'
+        | 'RangeError'
+        | 'ReferenceError'
+        | 'SyntaxError'
+        | 'TypeError'
+        | 'URIError'
+        | 'DOMException';
       /**
        * @description The page with IDs replaced
        * @example /vaults/:id
@@ -1187,7 +1196,6 @@ export interface components {
       page: string;
       /** @description The stack, innermost first */
       frames: {
-        function: string;
         /** @example /assets/index-Ab12.js */
         file: string;
         line: number;

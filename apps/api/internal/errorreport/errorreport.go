@@ -4,7 +4,8 @@
 // that cannot carry one, instead of being cleaned up afterwards. Error texts are never sent: a
 // database error can quote a row, email address included. What is sent is the log message
 // (always a constant in the source), the types in the error chain, a Postgres error code, the
-// method, route pattern and status, the request ID, the release and the stack's function names.
+// method, route pattern and status, a random request ID, the release and the stack's function
+// names. A crash in the web app sends its type, route and script positions.
 package errorreport
 
 import (
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,8 +26,16 @@ import (
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/logging"
 )
 
-// maxPerMinute bounds what one process sends, so an outage does not use up a month's quota.
-const maxPerMinute = 30
+// maxPerMinute bounds what one process sends, so an outage does not use up a month's quota. Web
+// app crashes, which anyone can report, have their own share and cannot crowd out the API's.
+const (
+	maxPerMinute    = 30
+	maxWebPerMinute = 10
+)
+
+// randomID is the form of an ID made by a program. The API keeps a caller's request ID for its own
+// logs, but that can be any word, so only these are sent.
+var randomID = regexp.MustCompile(`^[0-9a-f]{24}$|^[0-9a-f]{32}$|^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // webServer marks reports that came from the web app.
 const webServer = "web"
@@ -34,10 +44,11 @@ const webServer = "web"
 type Reporter struct {
 	client *sentry.Client
 
-	mu     sync.Mutex
-	window time.Time
-	sent   int
-	now    func() time.Time
+	mu      sync.Mutex
+	window  time.Time
+	sent    int
+	webSent int
+	now     func() time.Time
 }
 
 // New returns a Reporter for the DSN, or nil when it is empty. environment and release name the
@@ -134,14 +145,14 @@ func (h handler) WithGroup(name string) slog.Handler {
 
 func (r *Reporter) report(ctx context.Context, record slog.Record) {
 	// A failed request logs its cause and then its access line: one report is enough
-	if !logging.FirstError(ctx) || !r.allow() {
+	if !logging.FirstError(ctx) || !r.allow(fromWeb(record)) {
 		return
 	}
 
 	event := sentry.NewEvent()
 	event.Level = sentry.LevelError
 	event.Tags = map[string]string{}
-	if id := logging.RequestID(ctx); id != "" {
+	if id := logging.RequestID(ctx); randomID.MatchString(id) {
 		event.Tags["request_id"] = id
 	}
 	if rc := chi.RouteContext(ctx); rc != nil && rc.RoutePattern() != "" {
@@ -169,11 +180,23 @@ func (r *Reporter) report(ctx context.Context, record slog.Record) {
 	r.client.CaptureEvent(event, nil, nil)
 }
 
-func (r *Reporter) allow() bool {
+func fromWeb(record slog.Record) (web bool) {
+	record.Attrs(func(attr slog.Attr) bool {
+		_, web = attr.Value.Any().(BrowserError)
+		return !web
+	})
+	return web
+}
+
+func (r *Reporter) allow(web bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if now := r.now(); now.Sub(r.window) >= time.Minute {
-		r.window, r.sent = now, 0
+		r.window, r.sent, r.webSent = now, 0, 0
+	}
+	if web {
+		r.webSent++
+		return r.webSent <= maxWebPerMinute
 	}
 	r.sent++
 	return r.sent <= maxPerMinute
@@ -228,10 +251,9 @@ type BrowserError struct {
 
 // BrowserFrame is one line of a browser's stack trace, innermost first.
 type BrowserFrame struct {
-	Function string `json:"function"`
-	File     string `json:"file"`
-	Line     int    `json:"line"`
-	Column   int    `json:"column"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Column int    `json:"column"`
 }
 
 func (b BrowserError) fill(event *sentry.Event, exception *sentry.Exception) {
@@ -243,7 +265,7 @@ func (b BrowserError) fill(event *sentry.Event, exception *sentry.Exception) {
 	for i := len(b.Frames) - 1; i >= 0; i-- {
 		f := b.Frames[i]
 		exception.Stacktrace.Frames = append(exception.Stacktrace.Frames, sentry.Frame{
-			Function: f.Function, Filename: f.File, Lineno: f.Line, Colno: f.Column, InApp: true,
+			Filename: f.File, Lineno: f.Line, Colno: f.Column, InApp: true,
 		})
 	}
 	if len(b.Frames) > 0 {

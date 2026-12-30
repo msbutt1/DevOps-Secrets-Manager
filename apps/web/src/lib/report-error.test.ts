@@ -28,13 +28,13 @@ describe('report-error', () => {
 
   it('reads positions in its own scripts from Chrome and Firefox stacks', () => {
     expect(lib.framesOf(chrome)).toEqual([
-      { function: 'wE', file: '/assets/index-Ab1_.js', line: 1, column: 200 },
-      { function: 'Object.onClick', file: '/assets/index-Ab1_.js', line: 2, column: 30 },
-      { function: '', file: '/assets/VaultPage-x.js', line: 3, column: 4 },
+      { file: '/assets/index-Ab1_.js', line: 1, column: 200 },
+      { file: '/assets/index-Ab1_.js', line: 2, column: 30 },
+      { file: '/assets/VaultPage-x.js', line: 3, column: 4 },
     ]);
     expect(lib.framesOf(firefox)).toEqual([
-      { function: 'wE', file: '/assets/index-Ab1_.js', line: 1, column: 200 },
-      { function: '', file: '/assets/VaultPage-x.js', line: 3, column: 4 },
+      { file: '/assets/index-Ab1_.js', line: 1, column: 200 },
+      { file: '/assets/VaultPage-x.js', line: 3, column: 4 },
     ]);
     expect(lib.framesOf(undefined)).toEqual([]);
   });
@@ -43,9 +43,6 @@ describe('report-error', () => {
     expect(lib.pageOf('/vaults/3f2a/access')).toBe('/vaults/:id/access');
     expect(lib.pageOf('/vaults/')).toBe('/vaults');
     expect(lib.pageOf('/')).toBe('/');
-    expect(lib.pageOf('/demo')).toBe('/');
-    expect(lib.pageOf('/demo/vaults/3f2a')).toBe('/vaults/:id');
-    expect(lib.pageOf('/demonstration')).toBe('/unknown');
     expect(lib.pageOf('/canary')).toBe('/unknown');
     expect(lib.pageOf('/vaults/a/canary')).toBe('/unknown');
   });
@@ -59,6 +56,19 @@ describe('report-error', () => {
     expect(init.credentials).toBe('omit');
     expect(init.body).not.toContain('canary');
     expect(JSON.parse(init.body)).toMatchObject({ name: 'TypeError', page: '/vaults/:id' });
+  });
+
+  it('sends nothing from the demo', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/site', () => ({ DEMO_MODE: true }));
+    (await import('./report-error')).reportError(new Error('in the demo'));
+    vi.doUnmock('@/lib/site');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not repeat a made-up error name', () => {
+    lib.reportError(Object.assign(new Error('x'), { name: 'Canary' }));
+    expect(JSON.parse(post.mock.calls[0][1].body).name).toBe('Error');
   });
 
   it('reports an error once and stops after five', () => {

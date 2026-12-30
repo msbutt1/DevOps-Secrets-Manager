@@ -55,8 +55,10 @@ func TestNothingSensitiveIsSent(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/vaults/"+canary+"?q="+canary, strings.NewReader(canary))
 	req.Header.Set("Authorization", "Bearer "+canary)
 	req.Header.Set("Cookie", canary)
-	req = req.WithContext(logging.WithRequest(req.Context(), "request-1"))
+	req = req.WithContext(logging.WithRequest(req.Context(), "0123456789abcdef01234567"))
 	router.ServeHTTP(httptest.NewRecorder(), req)
+	// A request ID chosen by the caller
+	logger.ErrorContext(logging.WithRequest(context.Background(), canary+"-12345"), "Failed to load")
 	logger.Error("panic while handling request", slog.Any("panic", canary))
 	logger.Error("panic while handling request", slog.Any("panic", errors.New(canary)))
 	r.Flush(5 * time.Second)
@@ -70,7 +72,7 @@ func TestNothingSensitiveIsSent(t *testing.T) {
 	if strings.Contains(sent, canary) {
 		t.Errorf("sensitive text was sent:\n%s", sent)
 	}
-	for _, want := range []string{"Failed to save", "SQLSTATE 23505", "POST /vaults/{id}", "request-1", "v1.2.0", "*pgconn.PgError", "panic: string"} {
+	for _, want := range []string{"Failed to save", "SQLSTATE 23505", "POST /vaults/{id}", "0123456789abcdef01234567", "v1.2.0", "*pgconn.PgError", "panic: string"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("%q is missing from what was sent", want)
 		}
@@ -151,17 +153,27 @@ func TestReportsAreLimitedPerMinute(t *testing.T) {
 	if n := len(transport.Events()); n != maxPerMinute {
 		t.Errorf("sent %d, want %d", n, maxPerMinute)
 	}
+	for range maxWebPerMinute + 5 {
+		logger.Error("web app error", slog.Any("browser", BrowserError{Name: "Error", Page: "/"}))
+	}
+	if n := len(transport.Events()); n != maxPerMinute+maxWebPerMinute {
+		t.Errorf("sent %d with web app crashes, want %d", n, maxPerMinute+maxWebPerMinute)
+	}
+	before := len(transport.Events())
 	now = now.Add(time.Minute)
+	for range maxWebPerMinute + 5 {
+		logger.Error("web app error", slog.Any("browser", BrowserError{Name: "Error", Page: "/"}))
+	}
 	logger.Error("outage")
-	if n := len(transport.Events()); n != maxPerMinute+1 {
-		t.Errorf("sent %d after a minute, want %d", n, maxPerMinute+1)
+	if n := len(transport.Events()) - before; n != maxWebPerMinute+1 {
+		t.Errorf("a flood of web app crashes left %d reports, want %d", n, maxWebPerMinute+1)
 	}
 }
 
 func TestBrowserErrorIsReportedAsJavaScript(t *testing.T) {
 	logger, _, transport := testLogger(t)
 	logger.Error("web app error", slog.Any("browser", BrowserError{Name: "TypeError", Page: "/vaults/:id",
-		Frames: []BrowserFrame{{Function: "inner", File: "/assets/a.js", Line: 1, Column: 20}, {Function: "outer", File: "/assets/a.js", Line: 1, Column: 5}}}))
+		Frames: []BrowserFrame{{File: "/assets/a.js", Line: 1, Column: 20}, {File: "/assets/a.js", Line: 1, Column: 5}}}))
 	logger.Error("api error")
 	if platform := transport.Events()[1].Platform; platform != "go" {
 		t.Errorf("an API error has platform %q", platform)
@@ -169,7 +181,7 @@ func TestBrowserErrorIsReportedAsJavaScript(t *testing.T) {
 	event := transport.Events()[0]
 	frames := event.Exception[0].Stacktrace.Frames
 	if event.Platform != "javascript" || event.Exception[0].Type != "TypeError" || event.Transaction != "/vaults/:id" ||
-		len(frames) != 2 || frames[1].Function != "inner" {
+		len(frames) != 2 || frames[1].Colno != 20 {
 		t.Errorf("unexpected report: %+v", event)
 	}
 }
