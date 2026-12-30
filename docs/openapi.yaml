@@ -2254,6 +2254,7 @@ components:
         - user.password_reset
         - secret.restored
         - env.imported
+        - audit.gap_accepted
 
     AuditEvent:
       type: object
@@ -2266,10 +2267,10 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: Null when a service token acted
+          description: Null when a service token or the server operator acted
         user_email:
           type: string
-          description: The actor's email, or token:<name> for a service token
+          description: The actor's email, token:<name> for a service token, or "server operator" for audit.gap_accepted
         service_token_id: { type: string, format: uuid, nullable: true }
         organization_id: { type: string, format: uuid, nullable: true }
         vault_id: { type: string, format: uuid, nullable: true }
@@ -2278,7 +2279,7 @@ components:
         environment_name: { type: string, nullable: true }
         target_type:
           type: string
-          description: secret, environment, vault, member, organization, invite, service_token or user
+          description: secret, environment, vault, member, organization, invite, service_token, user or audit_log
         target_id: { type: string, format: uuid, nullable: true }
         target_name: { type: string, nullable: true }
         ip_address: { type: string, nullable: true }

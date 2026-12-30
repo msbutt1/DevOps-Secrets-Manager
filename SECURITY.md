@@ -27,6 +27,7 @@ Only the latest release receives security fixes.
 | Passwords | `users.password_hash` | bcrypt (cost 10); 12–72 bytes, checked against common passwords |
 | Refresh tokens | `refresh_tokens.token_hash` | Random, stored as SHA-256 hashes, rotated on every use |
 | Service tokens | `service_tokens.token_hash` | Random `dsm_st_` tokens, stored as SHA-256 hashes, shown once |
+| Audit log | `audit_logs`, `audit_chain` | Each entry carries an HMAC-SHA-256 over its columns and the entry before it; the chain's key is wrapped with the master key. This detects changes, it does not prevent them |
 | Verification, invite and password reset tokens | database | Random, stored as SHA-256 hashes, single use, expiring (reset links after one hour) |
 
 ## Threat model
@@ -39,6 +40,10 @@ Only the latest release receives security fixes.
 - **Tampering with stored ciphertext.** GCM authenticates every value and wrapped key. Modified
   ciphertext, a changed nonce, or ciphertext copied from another vault fails to decrypt and the
   API returns an error rather than wrong data (`TestTamperedCiphertextIsRejected`).
+- **Quiet edits to the audit log.** Someone who can write to the database but does not hold the
+  master key cannot change, forge, remove or reorder audit entries without
+  `keys verify-audit` reporting it, within the limits set out under
+  [Tamper evidence](#tamper-evidence-in-the-audit-log).
 - **Other users of the service.** Every vault, environment, secret, member, audit and token
   operation checks the caller's role on the owning vault. Resources the caller cannot see return
   `404`, so IDs cannot be probed; visible resources the role may not change return `403`. A
@@ -84,8 +89,8 @@ Only the latest release receives security fixes.
 - **Metadata disclosure.** Key names, descriptions, labels, environment and vault names, and the
   audit log are stored in plain text.
 - **An attacker with database write access.** They cannot read or forge secret values, but they
-  can delete data, change roles or memberships, or edit audit records. The audit log is not
-  tamper-evident. Restrict database credentials to the API.
+  can delete data, change roles or memberships, or damage the audit log. Some of what they can
+  do to the log goes unnoticed; see below. Restrict database credentials to the API.
 - **Traffic without TLS.** The API and web server do not terminate TLS themselves. Put them
   behind a TLS-terminating proxy; nginx sends HSTS when it is served over HTTPS.
 
@@ -93,6 +98,50 @@ Only the latest release receives security fixes.
 
 - There is no multi-factor authentication or single sign-on.
 - Keys come from environment variables; there is no integration with a cloud KMS or HSM.
+
+## Tamper evidence in the audit log
+
+Entries are numbered without gaps and chained: each one's HMAC covers every stored column, its
+number and the HMAC of the entry before it. A head record names the newest entry. The entries
+written before the upgrade that added the chain are sealed together, by count and digest, when
+the API first starts afterwards. Nothing in the application updates or deletes audit entries:
+vaults, environments and secrets are soft-deleted.
+
+**Accepting a gap.** An entry written by an older API instance during an overlapping deploy has
+no number. `keys accept-audit-gap` lets an operator take such entries into the chain. Accepting
+vouches for entries the API cannot prove it wrote: anyone able to insert rows could produce the
+same thing, and would be relying on the operator to accept them. That is why the command lists
+them first, needs their number to go ahead, is never run by the API, and leaves a permanent
+`audit.gap_accepted` entry. It refuses if the older entries no longer match what was sealed.
+
+**An altered chain record stops the log.** If the chain's head record or key has been changed, or
+the chain record removed while chained entries exist, the API will not write new audit entries until it is dealt with,
+rather than sign over what was done. The actions themselves still go ahead, and each entry that
+is not recorded is logged as an error. This is deliberate, and it means someone with database
+write access can switch auditing off this way: alert on `failed to append audit log` in the
+API's logs.
+
+Check the log with `keys verify-audit` (see
+[docs/operations.md](docs/operations.md#checking-the-audit-log)). Nothing checks it on its own,
+and there is no API endpoint or screen for it.
+
+It **cannot** detect:
+
+- **An older copy of the whole database** being restored. The older log is complete and valid.
+- **The newest entries being removed by someone who saved an earlier head record** from the same
+  database and puts it back.
+- **The chain being thrown away and started again.** Someone who clears the chain columns and the
+  chain record can edit the old entries, and the API will seal the result at its next start. They
+  cannot reproduce the old hashes, and the reported start date changes.
+- **Anyone who holds the master key**, including whoever controls the API host, rewriting the log.
+- **Events that were never recorded.** If an entry cannot be written the action still goes ahead,
+  and the failure is only in the API's logs. Changes made directly in the database are not events.
+- **Names shown next to an entry.** Email addresses, vault names and environment names are read
+  from their own tables, which the chain does not cover. The IDs in the entry are covered.
+
+The first three are caught by a head noted outside the database: keep the `Head:` line that
+verification prints, somewhere the database's administrators cannot change, and pass it back with
+`--expect-head`. It protects everything up to that entry and nothing after it.
 
 ## Operating securely
 
@@ -111,7 +160,8 @@ Only the latest release receives security fixes.
   another origin.
 - **Configure SMTP.** Without it, production refuses to send verification and invite links
   instead of logging them.
-- **Watch the audit log** for `secret.revealed`, `env.exported`, `login.locked` and role changes.
+- **Watch the audit log** for `secret.revealed`, `env.exported`, `login.locked` and role changes,
+  and verify it on a schedule, noting the head each time.
 - **Run the dependency scan.** CI runs `govulncheck`, `npm audit` and `cargo audit` on pull
   requests, on `main` and weekly; run `make audit` before deploying.
 
@@ -119,7 +169,7 @@ Only the latest release receives security fixes.
 
 | What | When | How |
 |------|------|-----|
-| Master key (`MASTER_KEK`) | Periodically, or if the key may have been exposed | Follow [Rotating the Master Key](README.md#rotating-the-master-key): add the new key as the next version, restart, run `make rotate-kek`, then remove the old key. Secret values are not re-encrypted; only data keys are re-wrapped. |
+| Master key (`MASTER_KEK`) | Periodically, or if the key may have been exposed | Follow [Rotating the Master Key](README.md#rotating-the-master-key): add the new key as the next version, restart, run `make rotate-kek`, then remove the old key. Secret values are not re-encrypted; only data keys and the audit chain's key are re-wrapped. |
 | A vault's data key | If the vault's data and the master key may both have been exposed | **Rotate Key** on the vault's page, or `POST /vaults/{id}/rotate-key`, as an owner or admin. All values in the vault are re-encrypted in one transaction. |
 | All vault data keys | After a master key exposure where encrypted data may also have been copied | Rotate the master key first, then rotate each vault's data key. |
 | JWT secret (`APP_JWT_SECRET`) | If it may have been exposed | Set a new value and restart. Existing access tokens stop working immediately; clients get new ones with their refresh token. |

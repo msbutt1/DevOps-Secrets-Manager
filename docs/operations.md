@@ -105,6 +105,9 @@ It takes the same `MASTER_KEK`, `MASTER_KEK_VERSION`, `MASTER_KEK_PREVIOUS` and 
 as the API. Run it after every restore, then point the API at the restored database and check
 that `/health` reports the expected `migration_version`.
 
+Then run `keys verify-audit` the same way, with the head you last noted if you have one: see
+[Checking the audit log](#checking-the-audit-log).
+
 Test the restore on a schedule, not on the day you need it. A backup you have never restored is
 a hypothesis. CI does it on every change (`scripts/test-backup-restore.sh`): seed, back up,
 restore into a fresh database, verify, compare row counts, and check that a wrong key and a
@@ -196,6 +199,55 @@ A report is built from a fixed list of fields, not cleaned up afterwards:
 Never sent: secret values, key names, vault names, emails, user IDs, visitor addresses, headers,
 bodies or query strings. One process sends at most 30 reports a minute. Without a DSN, web app
 crashes still appear in the API's log as `web app error`.
+
+## Checking the audit log
+
+Run this on a schedule, with the same `DATABASE_URL` and master keys as the API. It only reads,
+and the API can keep running:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit     # in the Docker image: ./keys verify-audit
+```
+
+It exits 0 and prints the head, or exits 1 and names the first entry that fails and how:
+`changed`, `missing`, `inserted` or `truncated`. Sequence 0 means the entries from before the
+chain, or the chain's own record. Keep each `Head:` value outside the database, and check that
+the log still contains it:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit --expect-head 1234:<hash>
+```
+
+[SECURITY.md](../SECURITY.md#tamper-evidence-in-the-audit-log) says what this cannot detect.
+
+### Entries written during a deploy
+
+A version from before the chain that writes an entry after the chain has begun leaves it without
+a number, and verification reports `BROKEN at seq 0: inserted`. Render and Fly start the new
+instance before they stop the old one, so **the first upgrade to a version with the chain can do
+this** if anyone uses the app during the switch. So can rolling back to an older version and
+upgrading again. Where you can, stop the old API before the new one starts.
+
+If it has happened, first list the entries. This changes nothing:
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap     # in the Docker image: ./keys accept-audit-gap
+```
+
+It prints each one's ID, time, action and resource type. Check them against what you expect from
+the deploy window: nothing proves who wrote them, and a row inserted by hand looks the same. If
+they are right, run it again with the number it printed, then verify:
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap --yes 3
+go run ./apps/api/cmd/keys verify-audit
+```
+
+Accepting records an `audit.gap_accepted` entry with their count and digest and chains them after
+it. A head you noted earlier still verifies. The entry has no user and no organization, so the
+audit page does not show it to anyone; `verify-audit` lists every accepted gap. The command
+refuses, and changes nothing, if the other unnumbered entries are not exactly the ones sealed
+when the chain began.
 
 ## Monitoring
 

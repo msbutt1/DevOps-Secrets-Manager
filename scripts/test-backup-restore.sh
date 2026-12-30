@@ -103,6 +103,9 @@ ok "backup written with a checksum"
 DB_NAME="$dst" "$root/scripts/restore.sh" "$dump"
 APP_DATABASE_NAME="$dst" bin/keys verify-data
 ok "the restored data decrypts"
+APP_DATABASE_NAME="$dst" bin/keys verify-audit > audit.log || { cat audit.log >&2; fail "the audit chain broke"; }
+grep -q '^OK: [1-9]' audit.log || fail "no audit entries were chained"
+ok "the restored audit log verifies"
 
 row_counts "$src" > src.counts
 row_counts "$dst" > dst.counts

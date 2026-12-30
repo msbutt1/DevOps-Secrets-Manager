@@ -58,6 +58,7 @@ const actionColors: Record<string, string> = {
   'vault.created': 'text-success',
   'env.created': 'text-success',
   'login.success': 'text-info',
+  'audit.gap_accepted': 'text-warning',
 };
 
 const actionIcons: Record<string, string> = {
@@ -92,6 +93,7 @@ const actionIcons: Record<string, string> = {
   'org.member_role_changed': 'ROLE',
   'org.member_removed': 'REMOVE',
   'login.locked': 'LOCKED',
+  'audit.gap_accepted': 'ACCEPT',
 };
 
 const AuditIcon = NAV_ITEMS.find((item) => item.path === '/audit')!.icon;

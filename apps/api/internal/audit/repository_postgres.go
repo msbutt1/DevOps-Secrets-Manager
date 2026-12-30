@@ -5,35 +5,37 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 )
 
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	keyring *crypto.Keyring
 }
 
 // NewPostgresRepository creates a new PostgreSQL-backed audit repository
-func NewPostgresRepository(pool *pgxpool.Pool) Repository {
+func NewPostgresRepository(pool *pgxpool.Pool, keyring *crypto.Keyring) Repository {
 	return &postgresRepository{
-		pool: pool,
+		pool:    pool,
+		keyring: keyring,
 	}
 }
 
-// Append inserts a new audit log entry into the database (append-only). When the entry names
-// a vault but no organization, the vault's organization is recorded.
-func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) error {
-	query := `
-		INSERT INTO audit_logs (
-			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
-			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id
-		)
-		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING id, timestamp
-	`
+// appendTimeout bounds one append, including the wait for the entries ahead of it.
+const appendTimeout = 10 * time.Second
 
+// Append inserts a new audit log entry at the end of the hash chain (append-only). When the
+// entry names a vault but no organization, the vault's organization is recorded.
+//
+// Appends are serialised on the chain record. A caller that gives up does not cancel one: what
+// it describes has already happened, and waiting for the chain must not lose the entry.
+func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) error {
 	// Convert metadata to JSONB
 	var metadataJSON []byte
 	var err error
@@ -44,9 +46,63 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 		}
 	}
 
-	err = r.pool.QueryRow(
-		ctx,
-		query,
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appendTimeout)
+	defer cancel()
+	if err := r.appendChained(ctx, entry, metadataJSON); err != nil {
+		return fmt.Errorf("failed to append audit log: %w", err)
+	}
+	return nil
+}
+
+func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntry, metadataJSON []byte) error {
+	// The insert takes a key share lock on the vault, which a data key rotation holds off. Wait
+	// for it before locking the chain, so that one busy vault does not hold up everyone else.
+	tx, chain, key, err := lockChain(ctx, r.pool, r.keyring, func(tx pgx.Tx) error {
+		if entry.VaultID == nil {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = $1 FOR KEY SHARE`, entry.VaultID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	seq := chain.headSeq + 1
+	id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadataJSON, seq, chain.headHash)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(ctx, `
+		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
+		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
+	`, id, sum, seq, headMAC(key, seq, sum))
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	entry.ID, entry.Timestamp = id, timestamp
+	return nil
+}
+
+// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
+// the caller to store: the entry is hashed as Postgres returns it.
+func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
+	var row chainRow
+	var id uuid.UUID
+	var timestamp time.Time
+	err := tx.QueryRow(ctx, `
+		INSERT INTO audit_logs (
+			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
+			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
+			seq, prev_hash
+		)
+		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		RETURNING id, timestamp, `+chainColumns,
 		entry.ID,
 		entry.Timestamp,
 		nullableUser(entry.UserID),
@@ -61,13 +117,13 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 		entry.UserAgent,
 		metadataJSON,
 		entry.ServiceTokenID,
-	).Scan(&entry.ID, &entry.Timestamp)
-
+		seq,
+		prev,
+	).Scan(append([]any{&id, &timestamp}, row.targets()...)...)
 	if err != nil {
-		return fmt.Errorf("failed to append audit log: %w", err)
+		return uuid.Nil, time.Time{}, nil, err
 	}
-
-	return nil
+	return id, timestamp, rowMAC(key, row.fields), nil
 }
 
 // Query returns one page of audit logs matching the filters, newest first, and the total
@@ -145,7 +201,9 @@ func (r *postgresRepository) Query(ctx context.Context, filters QueryFilters) ([
 	query := `
 		SELECT a.id, a.timestamp, a.user_id, a.service_token_id, a.organization_id, a.vault_id, a.environment_id, a.action,
 		       a.resource_type, a.resource_id, a.target_name, host(a.ip_address), a.user_agent, a.metadata,
-		       COALESCE(u.email, 'token:' || st.name, 'deleted token'), v.name, e.name` + from + where + " ORDER BY a.timestamp DESC, a.id"
+		       COALESCE(u.email, 'token:' || st.name,
+		           CASE WHEN a.action = '` + ActionAuditGapAccepted + `' THEN 'server operator' ELSE 'deleted token' END),
+		       v.name, e.name` + from + where + " ORDER BY a.timestamp DESC, a.id"
 	if filters.Limit > 0 {
 		query += " LIMIT " + arg(filters.Limit)
 	}

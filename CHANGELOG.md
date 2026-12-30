@@ -8,6 +8,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **The audit log is tamper-evident**: entries are numbered and chained with an HMAC whose key the
+  master key wraps, and `keys verify-audit` reports the first entry that was changed, removed,
+  inserted or cut off. Entries an older instance writes while this version is being deployed can
+  be reviewed and taken into the chain with `keys accept-audit-gap`; see
+  [docs/operations.md](docs/operations.md#checking-the-audit-log)
 - **Keys by environment** on a vault's page: one column per key, so a key that is missing from an
   environment shows as a gap, and choosing the gap starts adding it
 - The public front page opens with the break-in picker, shows a working health map with example

@@ -1613,7 +1613,8 @@ export interface components {
       | 'user.sessions_revoked'
       | 'user.password_reset'
       | 'secret.restored'
-      | 'env.imported';
+      | 'env.imported'
+      | 'audit.gap_accepted';
     AuditEvent: {
       /** Format: uuid */
       id: string;
@@ -1622,10 +1623,10 @@ export interface components {
       action: components['schemas']['AuditAction'];
       /**
        * Format: uuid
-       * @description Null when a service token acted
+       * @description Null when a service token or the server operator acted
        */
       user_id: string | null;
-      /** @description The actor's email, or token:<name> for a service token */
+      /** @description The actor's email, token:<name> for a service token, or "server operator" for audit.gap_accepted */
       user_email: string;
       /** Format: uuid */
       service_token_id: string | null;
@@ -1637,7 +1638,7 @@ export interface components {
       /** Format: uuid */
       environment_id: string | null;
       environment_name: string | null;
-      /** @description secret, environment, vault, member, organization, invite, service_token or user */
+      /** @description secret, environment, vault, member, organization, invite, service_token, user or audit_log */
       target_type: string;
       /** Format: uuid */
       target_id: string | null;

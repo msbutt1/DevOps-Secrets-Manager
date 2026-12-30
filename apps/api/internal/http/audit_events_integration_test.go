@@ -81,6 +81,10 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 	}
 	var missing []string
 	for _, action := range audit.Actions {
+		// Written only by "keys accept-audit-gap", never by the API (see audit/gap_integration_test.go)
+		if action == audit.ActionAuditGapAccepted {
+			continue
+		}
 		if _, ok := seen[action]; !ok {
 			missing = append(missing, action)
 		}
