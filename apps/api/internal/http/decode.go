@@ -24,7 +24,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		switch {
 		case errors.As(err, &maxErr):
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large",
-				fmt.Sprintf("Request body must be at most %d bytes", maxJSONBodyBytes))
+				fmt.Sprintf("Request body must be at most %d bytes", maxErr.Limit))
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
 			field := strings.TrimPrefix(err.Error(), "json: unknown field ")
 			writeError(w, http.StatusBadRequest, "invalid_request", "Unknown field "+field)
