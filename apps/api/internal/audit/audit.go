@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // Action constants define the types of auditable actions. The same names, in the same order,
@@ -155,5 +156,7 @@ type QueryFilters struct {
 // Repository defines the interface for audit log data access
 type Repository interface {
 	Append(ctx context.Context, entry *AuditEntry) error
+	// AppendTx appends an entry as the last step of tx, for a change that must not happen without it.
+	AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
 }

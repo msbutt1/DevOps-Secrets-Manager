@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // Domain errors
@@ -38,6 +39,8 @@ type Session struct {
 
 // RefreshTokenRepository defines the interface for refresh token data access
 type RefreshTokenRepository interface {
+	// WithTx returns a repository that works inside tx.
+	WithTx(tx pgx.Tx) RefreshTokenRepository
 	// TouchSession records that a session was created or used, from which address and client.
 	TouchSession(ctx context.Context, sessionID, userID uuid.UUID, ipAddress, userAgent string) error
 	// ListActiveSessions returns the user's sessions that still have a usable refresh token,

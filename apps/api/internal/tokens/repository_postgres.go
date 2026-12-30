@@ -7,11 +7,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// database is what a pool and a transaction have in common.
+type database interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	pool database
 }
 
 // NewPostgresRepository creates a new PostgreSQL-backed refresh token repository
@@ -19,6 +27,10 @@ func NewPostgresRepository(pool *pgxpool.Pool) RefreshTokenRepository {
 	return &postgresRepository{
 		pool: pool,
 	}
+}
+
+func (r *postgresRepository) WithTx(tx pgx.Tx) RefreshTokenRepository {
+	return &postgresRepository{pool: tx}
 }
 
 // Create inserts a new refresh token into the database

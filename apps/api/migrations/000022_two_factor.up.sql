@@ -17,3 +17,18 @@ CREATE TABLE mfa_recovery_codes (
     used_at TIMESTAMPTZ,
     PRIMARY KEY (user_id, code_hash)
 );
+
+-- A version from before two-factor login checks only the password. It can still be running during
+-- a deploy, or be brought back by a rollback, so the database refuses the sessions it would start
+-- or continue for these accounts. A version that checks codes says so for its own transaction.
+CREATE FUNCTION require_two_factor_check() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('vault_console.two_factor', true) IS DISTINCT FROM 'checked'
+        AND EXISTS (SELECT 1 FROM user_mfa WHERE user_id = NEW.user_id AND enabled_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'this account uses two-factor login, which this version of the server does not check';
+    END IF;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER require_two_factor_check BEFORE INSERT ON refresh_tokens
+    FOR EACH ROW EXECUTE FUNCTION require_two_factor_check();

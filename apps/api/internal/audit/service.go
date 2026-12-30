@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/clientip"
 )
 
@@ -48,6 +49,8 @@ func RequestContext(next http.Handler) http.Handler {
 // AuditService defines the interface for audit operations
 type AuditService interface {
 	Record(ctx context.Context, event Event) error
+	// RecordTx appends the event as the last step of tx, so that both happen or neither does.
+	RecordTx(ctx context.Context, tx pgx.Tx, event Event) error
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
 }
 
@@ -66,6 +69,27 @@ func NewAuditService(repo Repository, logger *slog.Logger) AuditService {
 
 // Record appends an event to the audit log.
 func (s *auditService) Record(ctx context.Context, event Event) error {
+	return s.logFailure(ctx, event, s.repo.Append(ctx, newEntry(ctx, event)))
+}
+
+func (s *auditService) RecordTx(ctx context.Context, tx pgx.Tx, event Event) error {
+	return s.logFailure(ctx, event, s.repo.AppendTx(ctx, tx, newEntry(ctx, event)))
+}
+
+func (s *auditService) logFailure(ctx context.Context, event Event, err error) error {
+	if err != nil {
+		s.logger.ErrorContext(ctx, "failed to append audit log",
+			"error", err,
+			"actor_user_id", event.UserID,
+			"action", event.Action,
+			"resource_type", event.TargetType,
+		)
+	}
+	return err
+}
+
+// newEntry fills in an entry from the event and the request in ctx.
+func newEntry(ctx context.Context, event Event) *AuditEntry {
 	// Extract IP address and User-Agent from context if available
 	var ipAddress *string
 	var userAgent *string
@@ -83,7 +107,7 @@ func (s *auditService) Record(ctx context.Context, event Event) error {
 		targetName = &name
 	}
 
-	entry := &AuditEntry{
+	return &AuditEntry{
 		ID:             uuid.New(),
 		Timestamp:      time.Now(),
 		UserID:         event.UserID,
@@ -99,19 +123,6 @@ func (s *auditService) Record(ctx context.Context, event Event) error {
 		UserAgent:      userAgent,
 		Metadata:       event.Metadata,
 	}
-
-	// Append to repository
-	if err := s.repo.Append(ctx, entry); err != nil {
-		s.logger.ErrorContext(ctx, "failed to append audit log",
-			"error", err,
-			"actor_user_id", event.UserID,
-			"action", event.Action,
-			"resource_type", event.TargetType,
-		)
-		return err
-	}
-
-	return nil
 }
 
 // Query retrieves one page of audit logs and the total match count

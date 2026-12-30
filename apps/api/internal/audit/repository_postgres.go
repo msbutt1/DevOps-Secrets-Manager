@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -36,25 +37,53 @@ const appendTimeout = 10 * time.Second
 // Appends are serialised on the chain record. A caller that gives up does not cancel one: what
 // it describes has already happened, and waiting for the chain must not lose the entry.
 func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) error {
-	// Convert metadata to JSONB
-	var metadataJSON []byte
-	var err error
-	if entry.Metadata != nil {
-		metadataJSON, err = json.Marshal(entry.Metadata)
-		if err != nil {
-			return fmt.Errorf("failed to marshal metadata: %w", err)
-		}
+	metadataJSON, err := marshalMetadata(entry)
+	if err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appendTimeout)
 	defer cancel()
-	if err := r.appendChained(ctx, entry, metadataJSON); err != nil {
+	if err := r.appendAlone(ctx, entry, metadataJSON); err != nil {
 		return fmt.Errorf("failed to append audit log: %w", err)
 	}
 	return nil
 }
 
-func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntry, metadataJSON []byte) error {
+// AppendTx inserts an entry as part of tx, for a change that must not happen without it. The chain
+// stays locked until tx ends, so call it last. The entry must not name a vault: see appendAlone.
+func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error {
+	metadataJSON, err := marshalMetadata(entry)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, appendTimeout)
+	defer cancel()
+	chain, key, err := readLockedChain(ctx, tx, r.keyring)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errors.New("there is no audit chain yet (the API creates it when it starts)")
+	}
+	if err == nil {
+		err = appendTo(ctx, tx, chain, key, entry, metadataJSON)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to append audit log: %w", err)
+	}
+	return nil
+}
+
+func marshalMetadata(entry *AuditEntry) ([]byte, error) {
+	if entry.Metadata == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(entry.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal metadata: %w", err)
+	}
+	return data, nil
+}
+
+func (r *postgresRepository) appendAlone(ctx context.Context, entry *AuditEntry, metadataJSON []byte) error {
 	// The insert takes a key share lock on the vault, which a data key rotation holds off. Wait
 	// for it before locking the chain, so that one busy vault does not hold up everyone else.
 	tx, chain, key, err := lockChain(ctx, r.pool, r.keyring, func(tx pgx.Tx) error {
@@ -68,7 +97,14 @@ func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntr
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := appendTo(ctx, tx, chain, key, entry, metadataJSON); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+// appendTo adds an entry after the head of the chain, whose lock tx holds.
+func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entry *AuditEntry, metadataJSON []byte) error {
 	seq := chain.headSeq + 1
 	id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadataJSON, seq, chain.headHash)
 	if err != nil {
@@ -80,9 +116,6 @@ func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntr
 		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
 	`, id, sum, seq, headMAC(key, seq, sum))
 	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	entry.ID, entry.Timestamp = id, timestamp

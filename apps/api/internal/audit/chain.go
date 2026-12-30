@@ -289,14 +289,7 @@ func lockChain(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring,
 		var c *chainRecord
 		var key []byte
 		if err == nil {
-			c, err = readChain(ctx, tx, selectChain+` FOR UPDATE`)
-		}
-		if err == nil {
-			key, err = c.key(keyring)
-		}
-		// Extending an altered head would sign over whatever was done to it
-		if err == nil && !c.headValid(key) {
-			err = errors.New("the audit chain's head record has been altered; run: keys verify-audit")
+			c, key, err = readLockedChain(ctx, tx, keyring)
 		}
 		if err == nil {
 			return tx, c, key, nil
@@ -309,6 +302,24 @@ func lockChain(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring,
 			return nil, nil, nil, err
 		}
 	}
+}
+
+// readLockedChain locks the chain record for the rest of tx and returns it with its key. It
+// returns pgx.ErrNoRows when there is no chain.
+func readLockedChain(ctx context.Context, tx pgx.Tx, keyring *crypto.Keyring) (*chainRecord, []byte, error) {
+	c, err := readChain(ctx, tx, selectChain+` FOR UPDATE`)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := c.key(keyring)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Extending an altered head would sign over whatever was done to it
+	if !c.headValid(key) {
+		return nil, nil, errors.New("the audit chain's head record has been altered; run: keys verify-audit")
+	}
+	return c, key, nil
 }
 
 var readCommitted = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
