@@ -177,6 +177,20 @@ func TestOldVersionCannotSkipTwoFactor(t *testing.T) {
 		t.Fatal("a session was stored for a two-factor account without its code being checked")
 	}
 	enrolled.mustLogin(t, http.StatusOK, "", enrolled.code(t))
+
+	// Also while two-factor login is just being turned on
+	late := api.CreateUser("Lee Late")
+	setupMFA(t, api, late)
+	before, refused := liveSessions(t, api, late.ID), make(chan error, 1)
+	whileLocked(t, api, late.ID, func() apitest.Response {
+		refused <- store(late.ID)
+		return apitest.Response{}
+	}, func(tx pgx.Tx) {
+		mustExec(t, tx, `UPDATE user_mfa SET enabled_at = NOW() WHERE user_id = $1`, late.ID)
+	})
+	if err := <-refused; err == nil || liveSessions(t, api, late.ID) != before {
+		t.Fatalf("a session was stored while two-factor login was being turned on: %v", err)
+	}
 }
 
 func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
@@ -201,5 +215,33 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	if err != nil || len(on) != 1 || on[0] != enrolled.ID {
 		t.Fatalf("two-factor login is on for %v, %v", on, err)
 	}
-	enrolled.mustLogin(t, http.StatusOK, "", enrolled.codes[0])
+	// A recovery code is not used up, and starts no session, without its entry either
+	before := liveSessions(t, api, enrolled.ID)
+	enrolled.mustLogin(t, http.StatusInternalServerError, "internal_error", enrolled.codes[0])
+	var used int
+	if err := api.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mfa_recovery_codes WHERE used_at IS NOT NULL`).Scan(&used); err != nil || used != 0 {
+		t.Fatalf("%d recovery codes used up, %v", used, err)
+	}
+	if n := liveSessions(t, api, enrolled.ID); n != before {
+		t.Fatalf("%d sessions, had %d", n, before)
+	}
+	enrolled.mustLogin(t, http.StatusOK, "", enrolled.code(t))
+}
+
+func TestRefreshTokenThatExpiresWhileWaiting(t *testing.T) {
+	api := apitest.New(t)
+	user := api.CreateUser("Exa Pired")
+	var login struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": apitest.TestPassword}).Decode(t, &login)
+	if _, err := api.Pool.Exec(context.Background(), `UPDATE refresh_tokens SET expires_at = NOW() + interval '1500 milliseconds' WHERE user_id = $1`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	resp := whileLocked(t, api, user.ID, func() apitest.Response {
+		return api.Do("POST", "/auth/refresh", "", map[string]string{"refresh_token": login.RefreshToken})
+	}, func(pgx.Tx) { time.Sleep(1600 * time.Millisecond) })
+	if resp.Status != http.StatusUnauthorized {
+		t.Fatalf("got %d %s", resp.Status, resp.Body)
+	}
 }

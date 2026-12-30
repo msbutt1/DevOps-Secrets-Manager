@@ -212,7 +212,6 @@ func (s *authService) Login(ctx context.Context, email, password, code string) (
 	// two-factor login or changing the password takes the same lock, so neither can slip in
 	// between a check here and the session that it leads to.
 	var response *AuthResponse
-	var recovery bool
 	err = s.guarded(ctx, user, "", func(tx pgx.Tx, current *users.User) error {
 		if current.PasswordHash != user.PasswordHash {
 			return ErrInvalidCredentials
@@ -223,6 +222,7 @@ func (s *authService) Login(ctx context.Context, email, password, code string) (
 		if err != nil {
 			return err
 		}
+		var recovery bool
 		if mfa {
 			if strings.TrimSpace(code) == "" {
 				return ErrMFARequired
@@ -234,18 +234,19 @@ func (s *authService) Login(ctx context.Context, email, password, code string) (
 		if err := s.userRepo.WithTx(tx).ResetLoginFailures(ctx, user.ID); err != nil {
 			return err
 		}
-		if !current.EmailVerified {
-			return nil
+		if current.EmailVerified {
+			// Each login starts a session: a family of refresh tokens that rotate on use
+			if response, err = s.issueTokens(ctx, tx, current, uuid.New()); err != nil {
+				return err
+			}
 		}
-		// Each login starts a session: a family of refresh tokens that rotate on use
-		response, err = s.issueTokens(ctx, tx, current, uuid.New())
-		return err
+		if recovery {
+			return s.recordRecoveryUsed(ctx, tx, current)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	if recovery {
-		s.recordRecoveryUsed(ctx, user)
 	}
 	if response == nil {
 		s.recordLogin(ctx, user, audit.ActionLoginFailure, "email_not_verified")
@@ -344,6 +345,10 @@ func (s *authService) Refresh(ctx context.Context, refreshToken string) (*AuthRe
 
 	var response *AuthResponse
 	err = s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, user *users.User) error {
+		// Waiting for the lock takes time
+		if time.Now().After(storedToken.ExpiresAt) {
+			return ErrTokenExpired
+		}
 		// Of requests that share a token, only one gets to replace it
 		err := s.refreshTokenRepo.WithTx(tx).RevokeByID(ctx, storedToken.ID)
 		if errors.Is(err, tokens.ErrTokenNotFound) {
@@ -355,6 +360,9 @@ func (s *authService) Refresh(ctx context.Context, refreshToken string) (*AuthRe
 		response, err = s.issueTokens(ctx, tx, user, storedToken.TokenFamily)
 		return err
 	})
+	if errors.Is(err, ErrUserNotFound) {
+		return nil, ErrInvalidToken
+	}
 	if err != nil {
 		return nil, err
 	}

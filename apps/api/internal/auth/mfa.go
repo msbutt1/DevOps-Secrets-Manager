@@ -113,13 +113,14 @@ func (s *authService) recordUser(ctx context.Context, user *users.User, action s
 	_ = s.auditService.Record(ctx, userEvent(user, action, metadata))
 }
 
-func (s *authService) recordRecoveryUsed(ctx context.Context, user *users.User) {
+// recordRecoveryUsed audits the use of a recovery code, as the last step of the transaction that
+// used it up.
+func (s *authService) recordRecoveryUsed(ctx context.Context, tx pgx.Tx, user *users.User) error {
 	var remaining int
-	metadata := map[string]interface{}{}
-	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, user.ID).Scan(&remaining); err == nil {
-		metadata["codes_remaining"] = remaining
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, user.ID).Scan(&remaining); err != nil {
+		return err
 	}
-	s.recordUser(ctx, user, audit.ActionMFARecoveryUsed, metadata)
+	return s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFARecoveryUsed, map[string]interface{}{"codes_remaining": remaining}))
 }
 
 func mfaEnabled(ctx context.Context, db interface {

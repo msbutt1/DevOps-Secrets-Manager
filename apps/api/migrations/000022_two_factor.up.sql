@@ -23,9 +23,12 @@ CREATE TABLE mfa_recovery_codes (
 -- or continue for these accounts. A version that checks codes says so for its own transaction.
 CREATE FUNCTION require_two_factor_check() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF current_setting('vault_console.two_factor', true) IS DISTINCT FROM 'checked'
-        AND EXISTS (SELECT 1 FROM user_mfa WHERE user_id = NEW.user_id AND enabled_at IS NOT NULL) THEN
-        RAISE EXCEPTION 'this account uses two-factor login, which this version of the server does not check';
+    IF current_setting('vault_console.two_factor', true) IS DISTINCT FROM 'checked' THEN
+        -- Turning two-factor login on holds this lock: wait for it, then look
+        PERFORM 1 FROM users WHERE id = NEW.user_id FOR NO KEY UPDATE;
+        IF EXISTS (SELECT 1 FROM user_mfa WHERE user_id = NEW.user_id AND enabled_at IS NOT NULL) THEN
+            RAISE EXCEPTION 'this account uses two-factor login, which this version of the server does not check';
+        END IF;
     END IF;
     RETURN NEW;
 END
