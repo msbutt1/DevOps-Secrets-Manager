@@ -145,6 +145,17 @@ docker compose pull
 docker compose up -d
 ```
 
+`DATABASE_PASSWORD` has to be set. The database keeps the password it was created with, so if you
+have been running `docker-compose.yml` without one, that is `secrets_password`: put that in `.env`
+first, then change it in both places:
+
+```bash
+docker compose stop api web
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'   # then: \password
+# put the new password in .env as DATABASE_PASSWORD
+docker compose up -d
+```
+
 The version is always named, never `latest`, so a restart cannot upgrade you by surprise.
 
 ### Upgrading

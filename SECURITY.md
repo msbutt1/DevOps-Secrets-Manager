@@ -145,8 +145,8 @@ It **cannot** detect:
   cannot reproduce the old hashes, and the reported start date changes.
 - **Anyone who holds the master key**, including whoever controls the API host, rewriting the log.
 - **Events that were never recorded.** If an entry cannot be written the action still goes ahead,
-  and the failure is only in the API's logs. The exception is turning two-factor login on or off
-  and replacing its recovery codes: those do not happen without their entry. Changes made directly in the database are not events.
+  and the failure is only in the API's logs. The exceptions are turning two-factor login on or
+  off and using or replacing recovery codes: those do not happen without their entry. Changes made directly in the database are not events.
 - **Names shown next to an entry.** Email addresses, vault names and environment names are read
   from their own tables, which the chain does not cover. The IDs in the entry are covered.
 
