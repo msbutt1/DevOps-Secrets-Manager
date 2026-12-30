@@ -30,8 +30,9 @@ const Go = () => {
   return <button onClick={() => navigate('/vaults/b')}>Go to vault b</button>;
 };
 
-function show(at = '/vaults/a') {
+function show(at = '/vaults/a', prepare?: (client: QueryClient) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  prepare?.(client);
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[at]}>
@@ -245,6 +246,57 @@ describe('VaultPage', () => {
     expect(filter()).toHaveValue('CHARLIE');
   });
 
+  it('asks again when secrets were added while the deletion was being confirmed', async () => {
+    const remove = vi.spyOn(environmentsApi, 'delete').mockResolvedValue(undefined as never);
+    show();
+    await screen.findByText('ALPHA');
+    const open = screen.getByRole('button', { name: /Delete Environment/ });
+    await waitFor(() => expect(open).toBeEnabled());
+    fireEvent.click(open);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('all 2 secrets');
+    vi.mocked(secretsApi.list).mockResolvedValue(
+      ['ALPHA', 'BRAVO', 'ADDED'].map((keyName) => ({ id: keyName, keyName })) as never,
+    );
+    fireEvent.change(dialog.querySelector('input')!, { target: { value: 'development' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Environment' }));
+    expect(await screen.findByText('Nothing was deleted')).toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('all 3 secrets');
+
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete Environment' }),
+    );
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('a-development'));
+  });
+
+  it('waits for a fresh list before giving up on the environment a link names', async () => {
+    let finish!: (environments: never) => void;
+    vi.mocked(environmentsApi.list).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    show('/vaults/a?env=production&q=CHARLIE', (client) =>
+      client.setQueryData(
+        ['environments', 'list', 'a'],
+        [{ id: 'a-development', name: 'development' }],
+      ),
+    );
+    await act(async () => {});
+    // Not the other environment's rows, which may hold the same key
+    expect(screen.queryByText('ALPHA')).not.toBeInTheDocument();
+    await act(async () =>
+      finish([
+        { id: 'a-development', name: 'development' },
+        { id: 'a-production', name: 'production' },
+      ] as never),
+    );
+    expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+  });
+
+  it('says so when a link names an environment that is gone', async () => {
+    show('/vaults/a?env=staging&q=ALPHA');
+    expect(await screen.findByText('This vault has no staging environment')).toBeInTheDocument();
+    expect(await screen.findByText('BRAVO')).toBeInTheDocument();
+  });
+
   it('never offers a token for one environment in the dialog of another', async () => {
     let finish!: (token: never) => void;
     vi.spyOn(serviceTokensApi, 'list').mockResolvedValue([]);
@@ -292,6 +344,16 @@ describe('VaultPage', () => {
       await screen.findByText('BRAVO');
       await waitFor(() => expect(get).toHaveBeenCalled());
       expect(grid()).not.toBeInTheDocument();
+    });
+
+    it('leaves out keys of an environment that is gone', async () => {
+      vi.spyOn(statsApi, 'healthMap').mockResolvedValue({
+        total: 2,
+        secrets: [alpha, { ...alpha, secretId: 'x', keyName: 'GONE', environmentId: 'deleted' }],
+      } as never);
+      show();
+      expect(await screen.findByRole('button', { name: /^ALPHA is not in/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^GONE/ })).not.toBeInTheDocument();
     });
 
     it('asks for the map again after an environment is deleted', async () => {

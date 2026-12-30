@@ -163,6 +163,19 @@ describe('DashboardPage', () => {
     );
   });
 
+  it('gives a lower bound when there are more people than the API sends', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    const people = Array.from({ length: 50 }, (_, i) => ({
+      ...alert,
+      type: 'member_inactive' as const,
+      targetId: `u${i}`,
+    }));
+    show(map, people);
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('At least 51 need attention'),
+    );
+  });
+
   it('says there are no alerts, not that nothing is due, with half the answer', async () => {
     vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
     show({ total: 6000, secrets: [map.secrets[1]] } as HealthMap, []);

@@ -199,11 +199,11 @@ export const DashboardPage = () => {
     ...alerts.filter((alert) => alert.type === 'member_inactive').map(fromAlert),
   ];
   // The API stops at MAX_ALERTS, and its alerts leave out rotations that are only coming up
-  const mayBeMore = !mapComplete && (!!healthMap || alerts.length >= MAX_ALERTS);
+  const mayBeMore = !mapComplete || alerts.length >= MAX_ALERTS;
   const attentionText =
     attention.length > 0
       ? `${mayBeMore ? 'At least ' : ''}${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`
-      : mapComplete
+      : mapComplete && !alertsError
         ? 'Nothing needs attention'
         : alertsLoaded
           ? 'No alerts'
@@ -340,7 +340,10 @@ export const DashboardPage = () => {
             <div className="flex items-center gap-2 mb-2 min-h-[28px]">
               <AlertTriangle size={14} strokeWidth={1.5} className="text-warning" />
               <h2 className="text-win-section font-semibold">Needs attention</h2>
-              <span className="ml-auto text-muted-foreground">{attention.length}</span>
+              <span className="ml-auto text-muted-foreground">
+                {attention.length > 0 && mayBeMore && 'at least '}
+                {attention.length}
+              </span>
             </div>
 
             <div className="win-border-sunken bg-input max-h-[180px] overflow-auto">

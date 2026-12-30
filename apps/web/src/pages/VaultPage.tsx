@@ -111,7 +111,7 @@ const VaultView = ({ id }: { id: string }) => {
   const [chosenEnv, setActiveEnv] = useState<EnvironmentName>('');
   const [searchParams, setSearchParams] = useSearchParams();
   // A search result links here with the environment and key name it matched
-  const [filter, setFilter] = useState(() => searchParams.get('q') ?? '');
+  const [filter, setFilter] = useState('');
   const [selectedSecrets, setSelectedSecrets] = useState<Set<string>>(new Set());
 
   // Dialog states
@@ -152,6 +152,8 @@ const VaultView = ({ id }: { id: string }) => {
     isFetching: refetchingVault,
   } = useVault(id || '');
 
+  const { toast } = useToast();
+
   // Keep it one click away on the taskbar
   useEffect(() => {
     if (vault) rememberVault({ id: vault.id, name: vault.name });
@@ -171,15 +173,26 @@ const VaultView = ({ id }: { id: string }) => {
   const activeEnv =
     environments.find((e) => e.name === chosenEnv)?.name ?? environments[0]?.name ?? '';
 
-  // Follow ?env= and ?q= from a search result, then drop them from the address bar
+  // Follow ?env= and ?q= from a link, then drop them from the address bar. A list kept from an
+  // earlier visit may not have the environment yet, so its answer only counts once it is refreshed
+  const wantedEnv = searchParams.get('env');
+  const wantedKey = searchParams.get('q');
+  const linkFound = !wantedEnv || environments.some((e) => e.name === wantedEnv);
+  const linkPending = !linkFound && (envsLoading || refetchingEnvs);
   useEffect(() => {
-    const wantedEnv = searchParams.get('env');
-    const wantedKey = searchParams.get('q');
-    if (!wantedEnv && !wantedKey) return;
-    if (wantedEnv && environments.some((e) => e.name === wantedEnv)) setActiveEnv(wantedEnv);
-    if (wantedKey) setFilter(wantedKey);
-    if (!wantedEnv || environments.length > 0) setSearchParams({}, { replace: true });
-  }, [searchParams, environments, setSearchParams]);
+    if ((!wantedEnv && !wantedKey) || linkPending) return;
+    if (linkFound) {
+      if (wantedEnv) setActiveEnv(wantedEnv);
+      if (wantedKey) setFilter(wantedKey);
+    } else {
+      toast({
+        title: `This vault has no ${wantedEnv} environment`,
+        description: 'The link may be old, or the environment was deleted.',
+        variant: 'destructive',
+      });
+    }
+    setSearchParams({}, { replace: true });
+  }, [wantedEnv, wantedKey, linkFound, linkPending, setSearchParams, toast]);
 
   // Get current environment ID from activeEnv state
   const currentEnvId = environments.find((e) => e.name === activeEnv)?.id;
@@ -207,7 +220,6 @@ const VaultView = ({ id }: { id: string }) => {
   const deleteEnvironmentMutation = useDeleteEnvironment();
   const updateVaultMutation = useUpdateVault();
   useDocumentTitle(vault?.name);
-  const { toast } = useToast();
   const createSecretMutation = useCreateSecret();
   const updateSecretMutation = useUpdateSecret();
 
@@ -226,8 +238,12 @@ const VaultView = ({ id }: { id: string }) => {
   const allSelected = secrets.length > 0 && selected.length === secrets.length;
 
   // The same answer the dashboard shows; null when the API is older than this page
-  const { data: healthMap } = useHealthMap(vault?.organizationId);
-  const vaultHealth = healthMap?.secrets.filter((s) => s.vaultId === id) ?? [];
+  const { data: healthMap, isError: healthMapFailed } = useHealthMap(vault?.organizationId);
+  // The map can lag behind the list of environments, and a deleted one must not leave its keys
+  const vaultHealth =
+    healthMap?.secrets.filter(
+      (s) => s.vaultId === id && environments.some((e) => e.id === s.environmentId),
+    ) ?? [];
   const secretTotal = environments.reduce((sum, env) => sum + (env.secretCount || 0), 0);
   // The API cuts a very large map short, and a key it left out must not be drawn as missing
   const mapCoversVault =
@@ -322,6 +338,18 @@ const VaultView = ({ id }: { id: string }) => {
 
   const handleDeleteEnvironment = useCallback(async () => {
     if (!currentEnvId) return;
+    // The confirmation named a number of secrets; it has to be the number there is now
+    const { data: now, isError } = await refetchSecrets();
+    if (isError || now?.length !== allSecrets.length) {
+      toast({
+        title: 'Nothing was deleted',
+        description: isError
+          ? 'The secrets in this environment could not be checked. Try again.'
+          : `The secrets in ${activeEnv} have changed. Check the new number, then confirm again.`,
+        variant: 'destructive',
+      });
+      return;
+    }
     try {
       await deleteEnvironmentMutation.mutateAsync(currentEnvId);
       setDeleteEnvConfirm(false);
@@ -335,7 +363,14 @@ const VaultView = ({ id }: { id: string }) => {
         variant: 'destructive',
       });
     }
-  }, [currentEnvId, deleteEnvironmentMutation, activeEnv, toast]);
+  }, [
+    currentEnvId,
+    deleteEnvironmentMutation,
+    activeEnv,
+    toast,
+    refetchSecrets,
+    allSecrets.length,
+  ]);
 
   const handleExport = useCallback(async () => {
     if (!currentEnvId) return;
@@ -398,7 +433,7 @@ const VaultView = ({ id }: { id: string }) => {
   );
 
   // Loading state
-  if (vaultLoading || envsLoading) {
+  if (vaultLoading || envsLoading || linkPending) {
     return (
       <AppLayout title="Vault" icon={Database} description={back}>
         <LoadingState type="table" rows={5} columns={6} />
@@ -497,7 +532,7 @@ const VaultView = ({ id }: { id: string }) => {
               setFilter(keyName);
             }}
             onAdd={
-              canCreate
+              canCreate && !healthMapFailed
                 ? (environment, keyName) => {
                     setActiveEnv(environment);
                     setNewKeyName(keyName);
