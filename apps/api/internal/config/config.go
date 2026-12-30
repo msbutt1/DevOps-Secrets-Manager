@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -103,6 +104,12 @@ func ServerPort() int {
 		return port
 	}
 	return 8080
+}
+
+// ServerAddr is the address to listen on. APP_SERVER_HOST limits it to one interface, such as
+// 127.0.0.1 behind a proxy on the same machine; without it the server listens on all of them.
+func ServerAddr() string {
+	return net.JoinHostPort(viper.GetString("server.host"), strconv.Itoa(ServerPort()))
 }
 
 // Version reports the build identifier for /health. buildVersion comes from

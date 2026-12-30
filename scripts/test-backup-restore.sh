@@ -77,6 +77,7 @@ export MASTER_KEK APP_JWT_SECRET APP_ENV=development
 export APP_DATABASE_HOST="$PGHOST" APP_DATABASE_PORT="$PGPORT" APP_DATABASE_USER="$PGUSER"
 export APP_DATABASE_PASSWORD="${PGPASSWORD:-unused}" APP_DATABASE_SSLMODE=disable
 export APP_DATABASE_MIGRATIONS_PATH="$root/apps/api/migrations" APP_SERVER_PORT="$port"
+export APP_SERVER_HOST=127.0.0.1
 
 echo "Migrating and seeding $src"
 APP_DATABASE_NAME="$src" bin/migrate up

@@ -67,3 +67,17 @@ func TestVersion(t *testing.T) {
 		}
 	})
 }
+
+func TestServerAddr(t *testing.T) {
+	if err := Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APP_SERVER_PORT", "9000")
+	if got := ServerAddr(); got != ":9000" {
+		t.Errorf("ServerAddr() = %q, want every interface", got)
+	}
+	t.Setenv("APP_SERVER_HOST", "127.0.0.1")
+	if got := ServerAddr(); got != "127.0.0.1:9000" {
+		t.Errorf("ServerAddr() = %q, want only the given one", got)
+	}
+}

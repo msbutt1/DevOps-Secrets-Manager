@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -129,10 +128,10 @@ func main() {
 	}
 
 	// Configure HTTP server
-	port := config.ServerPort()
+	addr := config.ServerAddr()
 
 	srv := &http.Server{
-		Addr:         fmt.Sprintf(":%d", port),
+		Addr:         addr,
 		Handler:      router,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
@@ -141,7 +140,7 @@ func main() {
 
 	// Start server in a goroutine
 	go func() {
-		logger.Info("Starting HTTP server", slog.Int("port", port))
+		logger.Info("Starting HTTP server", slog.String("addr", addr))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			fatal("Failed to start server", slog.Any("error", err))
 		}
