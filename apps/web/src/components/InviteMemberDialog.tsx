@@ -5,6 +5,7 @@ import { Button, Input, Panel, Select } from '@/components/win95';
 import { Mail } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useCreateInvite } from '@/hooks/use-organizations';
+import { DEMO_MODE } from '@/lib/site';
 import type { OrganizationRole } from '@/types/api';
 
 interface InviteMemberDialogProps {
@@ -56,7 +57,9 @@ export const InviteMemberDialog = ({
         title: invite.emailSent ? 'Invitation sent' : 'Invitation created, email not sent',
         description: invite.emailSent
           ? `${invite.email} can join ${organizationName} within 7 days.`
-          : 'Email delivery is not configured. Check the server logs or configure SMTP, then invite again.',
+          : DEMO_MODE
+            ? 'This is the demo, so no email is sent.'
+            : 'Email delivery is not configured. Check the server logs or configure SMTP, then invite again.',
         variant: invite.emailSent ? undefined : 'destructive',
       });
       onClose();

@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { DemoBanner } from '@/components/DemoBanner';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const NotFound = () => {
@@ -12,7 +13,8 @@ const NotFound = () => {
   }, [location.pathname]);
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
+    <div className="min-h-screen bg-desktop flex flex-col items-center justify-center gap-4 p-4">
+      <DemoBanner />
       <div className="win-border-raised bg-background w-full max-w-[400px]">
         {/* Title Bar */}
         <div className="win-title-bar">

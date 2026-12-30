@@ -43,6 +43,9 @@ describe('report-error', () => {
     expect(lib.pageOf('/vaults/3f2a/access')).toBe('/vaults/:id/access');
     expect(lib.pageOf('/vaults/')).toBe('/vaults');
     expect(lib.pageOf('/')).toBe('/');
+    expect(lib.pageOf('/demo')).toBe('/');
+    expect(lib.pageOf('/demo/vaults/3f2a')).toBe('/vaults/:id');
+    expect(lib.pageOf('/demonstration')).toBe('/unknown');
     expect(lib.pageOf('/canary')).toBe('/unknown');
     expect(lib.pageOf('/vaults/a/canary')).toBe('/unknown');
   });

@@ -3,12 +3,12 @@ import { Toaster } from '@/components/ui/toaster';
 import { Toaster as Sonner } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { OrganizationProvider } from '@/contexts/OrganizationContext';
 import { PageLoading, ProtectedRoute } from '@/components/ProtectedRoute';
 import { queryClient } from '@/lib/query-client';
-import { PUBLIC_SITE } from '@/lib/site';
+import { DEMO_MODE, DEMO_PATH, PUBLIC_SITE } from '@/lib/site';
 import LoginPage from './pages/LoginPage';
 
 // Each page loads when it is first opened. Login stays in the main bundle: it is the way in.
@@ -32,13 +32,22 @@ const NotFound = lazy(() => import('./pages/NotFound'));
 const Root = () => {
   const { isAuthenticated, isLoading } = useAuth();
   // Shown while the session is still being checked: most visitors here have none
-  if (PUBLIC_SITE && (isLoading || !isAuthenticated)) return <LandingPage />;
+  if (PUBLIC_SITE && !DEMO_MODE && (isLoading || !isAuthenticated)) return <LandingPage />;
   return (
     <ProtectedRoute>
       <DashboardPage />
     </ProtectedRoute>
   );
 };
+
+const ACCOUNT_PATHS = [
+  '/login',
+  '/register',
+  '/verify-email',
+  '/invite',
+  '/forgot-password',
+  '/reset-password',
+];
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
@@ -47,9 +56,15 @@ const App = () => (
         <OrganizationProvider>
           <Toaster />
           <Sonner />
-          <BrowserRouter>
+          <BrowserRouter basename={DEMO_MODE ? DEMO_PATH : undefined}>
             <Suspense fallback={<PageLoading />}>
               <Routes>
+                {/* The demo is signed in already and sends no mail: these pages have no use there.
+                    Listed first, so they win over the routes below. */}
+                {DEMO_MODE &&
+                  ACCOUNT_PATHS.map((path) => (
+                    <Route key={path} path={path} element={<Navigate to="/" replace />} />
+                  ))}
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/verify-email" element={<VerifyEmailPage />} />

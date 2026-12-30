@@ -6,7 +6,7 @@ import { HealthMap } from '@/components/health/HealthMap';
 import { Mark } from '@/components/Taskbar';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { demoHealthMap } from '@/lib/demo-health';
-import { REPO_URL } from '@/lib/site';
+import { DEMO_PATH, REPO_URL } from '@/lib/site';
 
 const INSTALL = [
   {
@@ -148,6 +148,10 @@ export const LandingPage = () => {
             tool and a REST API.
           </p>
           <div className="mt-5 grid grid-cols-2 gap-2 mx-auto max-w-[360px] text-foreground">
+            {/* A full page load: the demo sets itself up before the app starts */}
+            <a href={DEMO_PATH} className="win-button landing-button col-span-2 font-bold">
+              Try the demo
+            </a>
             <a href="#quick-start" className="win-button landing-button font-bold">
               Quick start
             </a>

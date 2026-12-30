@@ -67,3 +67,8 @@ export class CrashScreen extends Component<Props, { error: unknown }> {
     );
   }
 }
+
+/** Shows the crash screen for a failure that happened before anything could be rendered. */
+export const Rethrow = ({ error }: { error: unknown }): never => {
+  throw error;
+};

@@ -25,7 +25,11 @@ const pages = new Set(
 
 /** The page's route, never the address itself: a mistyped or pasted path can hold anything. */
 export function pageOf(pathname: string): string {
-  const page = pathname.replace(/^\/vaults\/[^/]+/, '/vaults/:id').replace(/(.)\/$/, '$1');
+  const page = pathname
+    .replace(/^\/demo(?=\/|$)/, '')
+    .replace(/^$/, '/')
+    .replace(/^\/vaults\/[^/]+/, '/vaults/:id')
+    .replace(/(.)\/$/, '$1');
   return pages.has(page) ? page : '/unknown';
 }
 

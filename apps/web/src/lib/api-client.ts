@@ -50,6 +50,15 @@ import { toCamelCase, toSnakeCase } from './case-transform';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
+/** Carries one request to the API. The demo replaces it with an in-memory fake. */
+export type Transport = (endpoint: string, init: RequestInit) => Promise<Response>;
+
+let transport: Transport = (endpoint, init) => fetch(`${API_BASE_URL}${endpoint}`, init);
+
+export const setTransport = (next: Transport) => {
+  transport = next;
+};
+
 /** An error response from the API, keeping its machine-readable code (e.g. `email_not_verified`). */
 export class ApiRequestError extends Error {
   constructor(
@@ -120,7 +129,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
   }
 
   const hadSession = !!accessToken;
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+  const response = await transport(endpoint, {
     ...transformedOptions,
     headers,
     credentials: 'include',
@@ -156,7 +165,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
 }
 
 const postRefresh = () =>
-  fetch(`${API_BASE_URL}/auth/refresh`, {
+  transport('/auth/refresh', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
