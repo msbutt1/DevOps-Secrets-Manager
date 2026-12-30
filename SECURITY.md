@@ -121,8 +121,8 @@ vaults, environments and secrets are soft-deleted.
 no number. `keys accept-audit-gap` lets an operator take such entries into the chain. Accepting
 vouches for entries the API cannot prove it wrote: anyone able to insert rows could produce the
 same thing, and would be relying on the operator to accept them. That is why the command lists
-them first, needs their number to go ahead, is never run by the API, and leaves a permanent
-`audit.gap_accepted` entry. It refuses if the older entries no longer match what was sealed.
+them first, needs the code printed for exactly those rows, is never run by the API, and leaves a permanent
+`audit.gap_accepted` entry. It refuses if any other part of the log does not verify.
 
 **An altered chain record stops the log.** If the chain's head record or key has been changed, or
 the chain record removed while chained entries exist, the API will not write new audit entries until it is dealt with,
@@ -145,7 +145,8 @@ It **cannot** detect:
   cannot reproduce the old hashes, and the reported start date changes.
 - **Anyone who holds the master key**, including whoever controls the API host, rewriting the log.
 - **Events that were never recorded.** If an entry cannot be written the action still goes ahead,
-  and the failure is only in the API's logs. Changes made directly in the database are not events.
+  and the failure is only in the API's logs. The exception is turning two-factor login on or off
+  and replacing its recovery codes: those do not happen without their entry. Changes made directly in the database are not events.
 - **Names shown next to an entry.** Email addresses, vault names and environment names are read
   from their own tables, which the chain does not cover. The IDs in the entry are covered.
 

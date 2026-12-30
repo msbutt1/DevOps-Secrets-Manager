@@ -66,7 +66,7 @@ flowchart LR
   end
 
   api["REST API<br/>Go, chi"]
-  db[("PostgreSQL 17<br/>ciphertext only")]
+  db[("PostgreSQL 17<br/>values encrypted")]
   kek(["Master key<br/>MASTER_KEK, env var"])
 
   web -- "JWT in memory,<br/>refresh in HttpOnly cookie" --> api
@@ -494,7 +494,7 @@ devops-secrets-manager/
 ### Common issues
 
 **Port already in use**
-Compose publishes PostgreSQL on 5433, the API on 8080 and the web app on 3000; `make db` also
+Compose publishes PostgreSQL on 5433 (this machine only), the API on 8080 and the web app on 3000; `make db` also
 uses 5433, so stop one before starting the other (`make db-stop`).
 
 **Database fails to start after upgrading**

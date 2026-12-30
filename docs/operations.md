@@ -49,10 +49,14 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-**The dump holds ciphertext only.** Whoever holds both a dump and `MASTER_KEK` can read every
-secret, so keep them apart: the key in the platform's secret store, the dumps in storage that the
-API host cannot read. A backup without the key is useless to an attacker — and also useless to
-you, so write the key down somewhere safe (a password manager, a sealed envelope) before you
+**Only secret values are encrypted in the dump.** The names and email addresses of people, the
+names of vaults, environments and secrets, their descriptions and labels, the audit log with IP
+addresses, and password hashes are readable by anyone who has the file. Encrypt it before it goes
+to storage you do not control, for example with `age` or an encrypted bucket.
+
+Whoever holds both a dump and `MASTER_KEK` can read every secret as well, so keep them apart: the
+key in the platform's secret store, the dumps in storage that the API host cannot read. Without
+the key the values are lost to you too, so write the key down somewhere safe (a password manager, a sealed envelope) before you
 need it.
 
 The checksum catches a damaged or half-copied file, so copy both files to wherever you keep
@@ -115,7 +119,7 @@ damaged dump both fail.
 
 ## Releases and upgrades
 
-A `v1.2.0` tag publishes, after CI has passed on that commit:
+A `v1.2.0` tag publishes, after CI has passed on that commit (each workflow runs it first):
 
 - `ghcr.io/msbutt1/devops-secrets-manager-api` and `-web`, for amd64 and arm64, tagged `1.2.0`,
   `1.2` and `latest` (a prerelease such as `v1.2.0-rc.1` gets only `1.2.0-rc.1`), with an SBOM
@@ -180,6 +184,13 @@ Compare `migration_version` with the number you noted.
 
   `verify-data` exists from the first release with published images, so the old version has it.
 
+### Two-factor login and older versions
+
+A version from before two-factor login checks only the password. While one is still running, during
+an overlapping deploy or against a database restored for it, the database refuses to start or
+continue sessions for accounts that use two-factor login, so their owners get an error there
+instead of being let in with a password.
+
 ## Error reports
 
 Off by default. To hear about crashes, create a project in [Sentry](https://sentry.io) (or a
@@ -191,13 +202,16 @@ A report is built from a fixed list of fields, not cleaned up afterwards:
 - the log message, which is always a constant in the source, and where it was logged from
 - the types in the error chain, and the code of a PostgreSQL error, but not the error's text
 - the method, route pattern (`/vaults/{id}`, never the real path) and status
-- the request ID, to find the full entry in your own logs
+- the request ID, to find the full entry in your own logs; only if it looks randomly generated,
+  because a caller can choose its own
 - the version and the environment name
 - for the web app: the error's type, the page with IDs replaced, and positions in the minified
   script
 
 Never sent: secret values, key names, vault names, emails, user IDs, visitor addresses, headers,
-bodies or query strings. One process sends at most 30 reports a minute. Without a DSN, web app
+bodies or query strings. One process sends at most 30 reports a minute, and up to 10 more for web
+app crashes. Anyone can call the endpoint those use, so a stranger can send made-up reports of the
+same shape. Without a DSN, web app
 crashes still appear in the API's log as `web app error`.
 
 ## Checking the audit log
@@ -236,18 +250,18 @@ go run ./apps/api/cmd/keys accept-audit-gap     # in the Docker image: ./keys ac
 
 It prints each one's ID, time, action and resource type. Check them against what you expect from
 the deploy window: nothing proves who wrote them, and a row inserted by hand looks the same. If
-they are right, run it again with the number it printed, then verify:
+they are right, run it again with the code it printed, then verify. The code stands for exactly
+those rows: if one changes in between, nothing is accepted.
 
 ```bash
-go run ./apps/api/cmd/keys accept-audit-gap --yes 3
+go run ./apps/api/cmd/keys accept-audit-gap --yes 3-<16 characters>
 go run ./apps/api/cmd/keys verify-audit
 ```
 
 Accepting records an `audit.gap_accepted` entry with their count and digest and chains them after
 it. A head you noted earlier still verifies. The entry has no user and no organization, so the
 audit page does not show it to anyone; `verify-audit` lists every accepted gap. The command
-refuses, and changes nothing, if the other unnumbered entries are not exactly the ones sealed
-when the chain began.
+refuses, and changes nothing, if any other part of the log does not verify.
 
 ## Monitoring
 

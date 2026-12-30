@@ -8,12 +8,13 @@ services:
     container_name: devops-secrets-db
     environment:
       POSTGRES_USER: ${DATABASE_USER:-secrets_user}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-secrets_password}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env (an existing database keeps the password it was created with)}
       POSTGRES_DB: ${DATABASE_NAME:-secrets_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      # For tools on this machine only
+      - "127.0.0.1:5433:5432"
     networks:
       - secrets-network
     healthcheck:
@@ -29,7 +30,7 @@ services:
       APP_DATABASE_HOST: db
       APP_DATABASE_PORT: 5432
       APP_DATABASE_USER: ${DATABASE_USER:-secrets_user}
-      APP_DATABASE_PASSWORD: ${DATABASE_PASSWORD:-secrets_password}
+      APP_DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env (an existing database keeps the password it was created with)}
       APP_DATABASE_NAME: ${DATABASE_NAME:-secrets_db}
       APP_DATABASE_SSLMODE: disable
       APP_JWT_SECRET: ${JWT_SECRET}

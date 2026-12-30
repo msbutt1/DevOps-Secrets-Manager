@@ -48,6 +48,11 @@ a demo that needs no server.
   says so and opens when the server answers. Restoring sessions is limited to 120 per minute per
   address, up from 30, so that an office can share one
 - Login, registration and email verification errors are announced to screen readers
+- Compose publishes PostgreSQL on this machine only (`127.0.0.1:5433`), and
+  `docker-compose.release.yml` needs a `DATABASE_PASSWORD`
+- Logging in, refreshing and signing out take turns for one account, so a session cannot slip past
+  a password change, a sign-out or two-factor login being turned on
+- Of two requests that use the same refresh token, only one gets a new one
 - Changing a password is limited to 10 attempts per 15 minutes per person
 - Every console page is one window on a desktop, with its totals in a single strip
 - Revealing a value opens the seals it is stored under, and says which vault and environment it

@@ -9,7 +9,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      # For tools on this machine only
+      - "127.0.0.1:5433:5432"
     networks:
       - secrets-network
     healthcheck:
