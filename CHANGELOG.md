@@ -39,6 +39,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- A busy or restarting server no longer sends people who are logged in to the login page; the page
+  says so and opens when the server answers. Restoring sessions is limited to 120 per minute per
+  address, up from 30, so that an office can share one
+- Login, registration and email verification errors are announced to screen readers
 - Changing a password is limited to 10 attempts per 15 minutes per person
 - Every console page is one window on a desktop, with its totals in a single strip
 - Revealing a value opens the seals it is stored under, and says which vault and environment it

@@ -86,7 +86,7 @@ export const VerifyEmailPage = () => {
                     className="text-warning flex-shrink-0"
                     strokeWidth={1.5}
                   />
-                  <div>
+                  <div role="alert">
                     <p className="text-win-body text-warning font-semibold mb-2">
                       Verification Failed
                     </p>

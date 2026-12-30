@@ -8,7 +8,7 @@ import (
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
 )
 
-const invalidMFACodeMessage = "That code is wrong or has already been used. Try the next one your app shows."
+const invalidMFACodeMessage = "That code is wrong or has already been used. Enter a new one."
 
 type mfaSetupRequest struct {
 	Password string `json:"password"`

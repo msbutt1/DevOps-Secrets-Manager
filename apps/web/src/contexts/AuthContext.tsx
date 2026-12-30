@@ -1,11 +1,22 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import type { User, LoginRequest } from '@/types/api';
-import { authApi, onAuthChange, isAuthenticated as checkAuth, clearTokens } from '@/lib/api-client';
+import {
+  ApiRequestError,
+  authApi,
+  onAuthChange,
+  isAuthenticated as checkAuth,
+  clearTokens,
+} from '@/lib/api-client';
+
+/** How long to wait before asking a server that did not answer again; the last one repeats. */
+const RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000];
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /** While loading: the server could not say whether there is a session, and is being asked again */
+  isUnavailable: boolean;
   error: string | null;
   login: (credentials: LoginRequest) => Promise<void>;
   logout: () => Promise<void>;
@@ -32,6 +43,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(checkAuth());
   const [isLoading, setIsLoading] = useState(true);
+  const [isUnavailable, setIsUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Subscribe to auth changes
@@ -49,23 +61,35 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
   // On page load, restore the session from the refresh cookie and load the user
   useEffect(() => {
-    const loadUser = async () => {
-      if (!checkAuth() && !(await authApi.restoreSession())) {
-        setIsLoading(false);
-        return;
-      }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
 
+    const loadUser = async (attempt: number) => {
       try {
-        const userData = await authApi.me();
-        setUser(userData);
-      } catch {
-        clearTokens();
-      } finally {
-        setIsLoading(false);
+        if (checkAuth() || (await authApi.restoreSession())) {
+          setUser(await authApi.me());
+        }
+      } catch (err) {
+        const refused = err instanceof ApiRequestError && err.status < 500 && err.status !== 429;
+        if (refused) {
+          clearTokens();
+        } else {
+          if (stopped) return;
+          setIsUnavailable(true);
+          const delay = RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)];
+          timer = setTimeout(() => void loadUser(attempt + 1), delay);
+          return;
+        }
       }
+      setIsUnavailable(false);
+      setIsLoading(false);
     };
 
-    loadUser();
+    void loadUser(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, []);
 
   const login = useCallback(async (credentials: LoginRequest) => {
@@ -109,6 +133,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         user,
         isAuthenticated,
         isLoading,
+        isUnavailable,
         error,
         login,
         logout,

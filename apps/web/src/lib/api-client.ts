@@ -142,7 +142,9 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
     try {
       await refreshAccessToken();
       return apiFetch<T>(endpoint, options, false);
-    } catch {
+    } catch (error) {
+      // Only an answer that says the session is over ends it; a busy or restarting server does not
+      if (!(error instanceof SessionEndedError)) throw error;
       clearTokens();
       throw new Error('Session expired. Please login again.');
     }
@@ -174,6 +176,9 @@ const postRefresh = () =>
     body: '{}',
   });
 
+/** The refresh cookie is missing, expired or revoked. */
+class SessionEndedError extends Error {}
+
 // Exchanges the refresh cookie for a new access token (and a rotated cookie)
 async function refreshAccessToken(): Promise<AuthTokens> {
   // Prevent multiple simultaneous refresh attempts
@@ -189,8 +194,15 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       await new Promise((resolve) => setTimeout(resolve, 200));
       response = await postRefresh();
     }
+    if (response.status === 429 || response.status >= 500) {
+      throw new ApiRequestError(
+        'The server is busy or restarting. Try again in a moment.',
+        'unavailable',
+        response.status,
+      );
+    }
     if (!response.ok) {
-      throw new Error('Refresh failed');
+      throw new SessionEndedError();
     }
     const tokens = toCamelCase<AuthTokens>(await response.json());
     setTokens(tokens);
@@ -285,13 +297,17 @@ export const authApi = {
 
   refresh: refreshAccessToken,
 
-  /** Restores the session after a page load from the refresh cookie; false when there is none. */
+  /**
+   * Restores the session after a page load from the refresh cookie; false when there is none.
+   * Throws when the server could not say, which is worth another try.
+   */
   restoreSession: async (): Promise<boolean> => {
     try {
       await refreshAccessToken();
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof SessionEndedError) return false;
+      throw error;
     }
   },
 };

@@ -157,7 +157,10 @@ export const RegisterPage = () => {
 
           {/* Error Display */}
           {error && (
-            <div className="win-border-sunken bg-background mb-3 p-2 flex items-start gap-2">
+            <div
+              role="alert"
+              className="win-border-sunken bg-background mb-3 p-2 flex items-start gap-2"
+            >
               <AlertTriangle
                 size={16}
                 className="text-warning flex-shrink-0 mt-[1px]"
