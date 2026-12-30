@@ -13,6 +13,7 @@ export const SessionsPanel = () => {
   const [notice, setNotice] = useState<string | null>(null);
 
   const others = sessions.filter((s) => !s.current);
+  const orderedSessions = [...sessions.filter((s) => s.current), ...others];
   const failure = revokeSession.error ?? revokeOthers.error;
 
   const signOutOthers = async () => {
@@ -33,11 +34,13 @@ export const SessionsPanel = () => {
         {others.length > 0 &&
           (confirmOthers ? (
             <div className="flex items-center gap-2">
-              <span className="text-win-small">Sign out {others.length} other?</span>
+              <span className="text-win-small">
+                Sign out {others.length} other {others.length === 1 ? 'session' : 'sessions'}?
+              </span>
               <Button onClick={signOutOthers} disabled={revokeOthers.isPending}>
-                Yes
+                Sign Out
               </Button>
-              <Button onClick={() => setConfirmOthers(false)}>No</Button>
+              <Button onClick={() => setConfirmOthers(false)}>Cancel</Button>
             </div>
           ) : (
             <Button onClick={() => setConfirmOthers(true)}>Sign Out Other Sessions</Button>
@@ -45,8 +48,7 @@ export const SessionsPanel = () => {
       </div>
 
       <p className="text-win-small text-muted-foreground mb-2">
-        Each login is a session. Signing one out stops it from staying signed in; it may keep access
-        for up to 15 minutes.
+        A session you sign out may keep access for up to 15 minutes.
       </p>
 
       {(error || failure) && (
@@ -59,7 +61,12 @@ export const SessionsPanel = () => {
       )}
       {notice && <p className="text-win-small text-success mb-2">{notice}</p>}
 
-      <div className="relative win-border-sunken bg-input overflow-x-auto">
+      <div
+        className="relative win-border-sunken bg-input overflow-x-auto"
+        tabIndex={!others.length || revokeSession.isPending ? 0 : undefined}
+        role="region"
+        aria-label="Signed-in sessions"
+      >
         <table className="w-full text-win-body">
           <thead>
             <tr className="bg-background text-left">
@@ -78,7 +85,7 @@ export const SessionsPanel = () => {
                 </td>
               </tr>
             )}
-            {sessions.map((session) => (
+            {orderedSessions.map((session) => (
               <tr key={session.id} className="border-t border-border/50">
                 <td className="px-2 py-1" title={session.userAgent ?? undefined}>
                   {describeUserAgent(session.userAgent)}

@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useState, useEffect } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Input, Panel } from '@/components/win95';
@@ -7,11 +8,18 @@ import type { Secret, SecretCreateRequest } from '@/types/api';
 interface SecretFormDialogProps {
   isOpen: boolean;
   secret?: Secret | null;
+  initialName?: string;
   onClose: () => void;
   onSave: (data: SecretCreateRequest) => void;
 }
 
-export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretFormDialogProps) => {
+export const SecretFormDialog = ({
+  isOpen,
+  secret,
+  initialName,
+  onClose,
+  onSave,
+}: SecretFormDialogProps) => {
   const dialogRef = useDialog<HTMLDivElement>(isOpen, onClose);
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -38,7 +46,7 @@ export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretForm
         })),
       );
     } else {
-      setName('');
+      setName(initialName ?? '');
       setValue('');
       setDescription('');
       setRotationInterval('');
@@ -46,7 +54,7 @@ export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretForm
       setLabels([]);
     }
     setShowValue(false);
-  }, [secret, isOpen]);
+  }, [secret, initialName, isOpen]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,15 +112,15 @@ export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretForm
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="secret-form-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[520px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Key size={14} />
-            <span>{isEditing ? 'Edit Secret' : 'Create New Secret'}</span>
-          </div>
-        </div>
+        <DialogTitle
+          id="secret-form-title"
+          icon={Key}
+          title={isEditing ? 'Edit Secret' : 'New Secret'}
+          onClose={onClose}
+        />
 
         {/* Content */}
         <form onSubmit={handleSubmit} className="p-3 space-y-3 max-h-[80vh] overflow-auto">
@@ -124,9 +132,8 @@ export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretForm
               strokeWidth={1.5}
             />
             <div className="text-win-small">
-              <strong>Security Notice:</strong> Secret values are encrypted at rest using
-              AES-256-GCM. Values cannot be recovered without explicit reveal action. All access is
-              logged for audit purposes.
+              The value is encrypted before it is stored. The name, description and labels are not.
+              Whoever runs this server can decrypt it.
             </div>
           </Panel>
 
@@ -277,6 +284,7 @@ export const SecretFormDialog = ({ isOpen, secret, onClose, onSave }: SecretForm
                     <button
                       type="button"
                       onClick={() => removeLabel(index)}
+                      aria-label={`Remove label ${label.key || index + 1}`}
                       className="win-button !min-w-0 !px-1"
                       disabled={isSubmitting}
                     >

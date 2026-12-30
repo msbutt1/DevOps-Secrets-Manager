@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Input, Panel, Select } from '@/components/win95';
@@ -78,12 +79,12 @@ export const InviteMemberDialog = ({
         ref={dialogRef}
         className="relative z-10 win-border-raised bg-background w-full max-w-[400px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Mail size={14} />
-            <span id="invite-dialog-title">Invite to {organizationName}</span>
-          </div>
-        </div>
+        <DialogTitle
+          id="invite-dialog-title"
+          icon={Mail}
+          title={`Invite to ${organizationName}`}
+          onClose={onClose}
+        />
         <form onSubmit={handleSubmit} className="p-3 space-y-3">
           <Panel className="!p-2">
             <p className="text-win-small">

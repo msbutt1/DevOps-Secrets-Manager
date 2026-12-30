@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useRef, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { History, AlertTriangle } from 'lucide-react';
@@ -90,20 +91,17 @@ export const SecretHistoryDialog = ({
         className="relative z-10 win-border-raised bg-background w-full max-w-[560px] max-h-[90vh] overflow-auto"
         aria-labelledby="secret-history-title"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <History size={14} />
-            <span id="secret-history-title">History — {secret.keyName}</span>
-          </div>
-          <button onClick={onClose} className="text-win-small px-2" aria-label="Close">
-            X
-          </button>
-        </div>
+        <DialogTitle
+          id="secret-history-title"
+          icon={History}
+          title={`History: ${secret.keyName}`}
+          onClose={onClose}
+        />
 
         <div className="p-3 space-y-2">
           <p className="text-win-small text-muted-foreground">
-            Every value change is kept. Restoring an earlier value adds it as a new version, so
-            nothing is lost. Reveals and restores are recorded in the audit log.
+            Restoring an earlier value creates a new version. The audit log records reveals and
+            restores.
           </p>
 
           {(error || actionError) && (
@@ -118,7 +116,12 @@ export const SecretHistoryDialog = ({
             </p>
           )}
 
-          <div className="win-border-sunken bg-input max-h-[320px] overflow-auto">
+          <div
+            className="win-border-sunken bg-input max-h-[320px] overflow-auto"
+            tabIndex={versions.some((v) => canReveal || (canRestore && !v.current)) ? undefined : 0}
+            role="region"
+            aria-label="Secret versions"
+          >
             <table className="w-full text-win-body">
               <thead>
                 <tr className="bg-background text-left">

@@ -1,3 +1,4 @@
+import { NAV_ITEMS } from '@/lib/navigation';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
@@ -42,10 +43,11 @@ export const VaultsListPage = () => {
   // Creating vaults depends on the role in the current organization
   const canCreateVault = canCreateVaults(currentOrganization?.role);
 
+  const searchTerm = searchQuery.trim();
   const filteredVaults = vaults.filter(
     (vault) =>
-      vault.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      vault.description?.toLowerCase().includes(searchQuery.toLowerCase()),
+      vault.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      vault.description?.toLowerCase().includes(searchTerm.toLowerCase()),
   );
 
   const handleCreate = (data: VaultCreateRequest) => {
@@ -88,71 +90,59 @@ export const VaultsListPage = () => {
     });
   };
 
-  // Loading state
+  const layout = {
+    title: 'Vaults',
+    icon: NAV_ITEMS.find((item) => item.path === '/vaults')!.icon,
+    description: 'Vaults you can access',
+  };
+
   if (isLoading) {
     return (
-      <AppLayout>
-        <div className="space-y-win-sm">
-          <div className="win-border-raised bg-background p-2">
-            <h1 className="text-win-title font-semibold">Vault Registry</h1>
-            <p className="text-win-body text-muted-foreground">Loading vaults...</p>
-          </div>
-          <Panel>
-            <LoadingState type="table" rows={5} columns={7} />
-          </Panel>
-        </div>
+      <AppLayout {...layout}>
+        <Panel>
+          <LoadingState type="table" rows={5} columns={7} />
+        </Panel>
       </AppLayout>
     );
   }
 
-  // Error state
   if (error) {
     return (
-      <AppLayout>
-        <div className="space-y-win-sm">
-          <div className="win-border-raised bg-background p-2">
-            <h1 className="text-win-title font-semibold">Vault Registry</h1>
-          </div>
-          <ErrorMessage
-            error={error}
-            action="load your vaults"
-            onRetry={() => refetch()}
-            isRetrying={isFetching}
-          />
-        </div>
+      <AppLayout {...layout}>
+        <ErrorMessage
+          error={error}
+          action="load your vaults"
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+        />
       </AppLayout>
     );
   }
 
   return (
-    <AppLayout>
+    <AppLayout
+      {...layout}
+      actions={
+        canCreateVault && (
+          <Button className="flex items-center gap-1" onClick={() => setShowCreateDialog(true)}>
+            <Plus size={12} strokeWidth={1.5} />
+            New Vault
+          </Button>
+        )
+      }
+    >
       <div className="space-y-win-sm">
-        {/* Page Header */}
-        <div className="win-border-raised bg-background p-2 flex items-center justify-between">
-          <div>
-            <h1 className="text-win-title font-semibold">Vault Registry</h1>
-            <p className="text-win-body text-muted-foreground">
-              All secret vaults accessible to your account
-            </p>
-          </div>
-          {canCreateVault && (
-            <Button className="flex items-center gap-1" onClick={() => setShowCreateDialog(true)}>
-              <Plus size={12} strokeWidth={1.5} />
-              New Vault
-            </Button>
-          )}
-        </div>
-
         {/* Search & Filters */}
         <Panel>
           <div className="flex items-center gap-2">
-            <div className="relative flex-1 max-w-[300px]">
+            <div className="relative flex-1 max-w-[60ch]">
               <Search
                 size={12}
                 className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground"
               />
               <Input
                 placeholder="Search vaults..."
+                aria-label="Search vaults"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-7"
@@ -165,9 +155,18 @@ export const VaultsListPage = () => {
         </Panel>
 
         {/* Vaults Table */}
-        {filteredVaults.length === 0 ? (
+        {filteredVaults.length === 0 && searchTerm ? (
           <EmptyState
             type="vaults"
+            title="No search results"
+            message={`No vault matches ${searchTerm}.`}
+            actionLabel="Clear search"
+            onAction={() => setSearchQuery('')}
+          />
+        ) : filteredVaults.length === 0 ? (
+          <EmptyState
+            type="vaults"
+            message={canCreateVault ? 'Create a vault to store your secrets.' : undefined}
             actionLabel={canCreateVault ? 'Create First Vault' : undefined}
             onAction={canCreateVault ? () => setShowCreateDialog(true) : undefined}
           />
@@ -179,26 +178,32 @@ export const VaultsListPage = () => {
             </div>
 
             <div className="relative win-border-sunken bg-input overflow-x-auto">
-              <table className="w-full min-w-[640px] text-win-body">
+              <table className="w-full text-win-body">
                 <thead>
                   <tr className="bg-secondary border-b border-border">
                     <th className="text-left px-2 py-1 font-semibold">Vault Name</th>
-                    <th className="text-left px-2 py-1 font-semibold w-[120px]">Organization</th>
-                    <th className="text-left px-2 py-1 font-semibold w-[100px]">Your Role</th>
+                    <th className="hidden lg:table-cell text-left px-2 py-1 font-semibold w-[180px]">
+                      Organization
+                    </th>
+                    <th className="text-left px-2 py-1 font-semibold w-[72px] sm:w-[100px]">
+                      Role
+                    </th>
                     <th className="text-left px-2 py-1 font-semibold w-[70px]">
                       <div className="flex items-center gap-1">
                         <Key size={10} strokeWidth={1.5} />
                         Secrets
                       </div>
                     </th>
-                    <th className="text-left px-2 py-1 font-semibold w-[70px]">
+                    <th className="hidden md:table-cell text-left px-2 py-1 font-semibold w-[70px]">
                       <div className="flex items-center gap-1">
                         <Layers size={10} strokeWidth={1.5} />
                         Envs
                       </div>
                     </th>
-                    <th className="text-left px-2 py-1 font-semibold w-[100px]">Updated</th>
-                    <th className="w-[120px]"></th>
+                    <th className="hidden md:table-cell text-left px-2 py-1 font-semibold w-[100px]">
+                      Updated
+                    </th>
+                    <th className="w-[72px] sm:w-[130px]"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -206,7 +211,7 @@ export const VaultsListPage = () => {
                     <tr
                       key={vault.id}
                       className={`border-b border-border/50 hover:bg-primary/10 ${
-                        idx % 2 === 1 ? 'bg-background' : ''
+                        idx % 2 === 1 ? 'bg-secondary/40' : ''
                       }`}
                     >
                       <td className="px-2 py-1">
@@ -217,18 +222,20 @@ export const VaultsListPage = () => {
                           {vault.name}
                         </Link>
                         {vault.description && (
-                          <div className="text-win-small text-muted-foreground truncate max-w-[300px]">
+                          <div className="text-win-small text-muted-foreground break-words max-w-[60ch]">
                             {vault.description}
                           </div>
                         )}
                       </td>
-                      <td className="px-2 py-1">{vault.organizationName}</td>
+                      <td className="hidden lg:table-cell px-2 py-1">{vault.organizationName}</td>
                       <td className="px-2 py-1">
                         <RoleBadge role={vault.userRole} size="sm" />
                       </td>
                       <td className="px-2 py-1 text-center">{vault.secretCount}</td>
-                      <td className="px-2 py-1 text-center">{vault.envCount}</td>
-                      <td className="px-2 py-1 text-win-small text-muted-foreground">
+                      <td className="hidden md:table-cell px-2 py-1 text-center">
+                        {vault.envCount}
+                      </td>
+                      <td className="hidden md:table-cell px-2 py-1 text-win-small text-muted-foreground">
                         {formatDate(vault.updatedAt)}
                       </td>
                       <td className="px-2 py-1">
@@ -238,6 +245,7 @@ export const VaultsListPage = () => {
                               onClick={() => setEditVault(vault)}
                               className="win-button !min-w-0 !px-1 !py-[2px]"
                               title="Edit"
+                              aria-label={`Edit ${vault.name}`}
                             >
                               <Pencil size={12} />
                             </button>
@@ -247,13 +255,14 @@ export const VaultsListPage = () => {
                               onClick={() => setDeleteConfirm(vault.id)}
                               className="win-button !min-w-0 !px-1 !py-[2px]"
                               title="Delete"
+                              aria-label={`Delete ${vault.name}`}
                             >
                               <Trash2 size={12} />
                             </button>
                           </PermissionGate>
                           <Link
                             to={`/vaults/${vault.id}`}
-                            className="win-button !min-w-0 !px-2 !py-[2px] flex items-center gap-1"
+                            className="win-button !min-w-0 !px-2 !py-[2px] !hidden sm:!flex items-center gap-1"
                           >
                             Open
                             <ChevronRight size={12} strokeWidth={1.5} />

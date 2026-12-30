@@ -1,6 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
-import { Button } from '@/components/win95';
 import { AlertTriangle } from 'lucide-react';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
@@ -19,7 +18,7 @@ const NotFound = () => {
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <AlertTriangle size={14} strokeWidth={1.5} />
-            <span>System Error</span>
+            <h1 className="text-win-section">404: Page not found</h1>
           </div>
         </div>
 
@@ -28,18 +27,14 @@ const NotFound = () => {
           <div className="flex gap-4 items-start mb-4">
             <AlertTriangle size={32} className="text-warning flex-shrink-0" strokeWidth={1.5} />
             <div>
-              <h1 className="text-win-title font-semibold mb-2">404 — Resource Not Found</h1>
-              <p className="text-win-body">
-                The requested resource could not be located. The path may be incorrect or the
-                resource may have been removed.
-              </p>
+              <p className="text-win-body">Check the address or return to the dashboard.</p>
               <p className="text-win-small text-muted-foreground mt-2">Path: {location.pathname}</p>
             </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-border">
-            <Link to="/">
-              <Button>Return to Dashboard</Button>
+            <Link to="/" className="win-button">
+              Return to Dashboard
             </Link>
           </div>
         </div>

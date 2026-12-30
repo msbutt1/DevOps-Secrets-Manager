@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { useQueryClient } from '@tanstack/react-query';
@@ -98,15 +99,12 @@ export const ImportEnvDialog = ({ envId, environmentName, onClose }: ImportEnvDi
         className="relative z-10 win-border-raised bg-background w-full max-w-[560px] max-h-[90vh] overflow-auto"
         aria-labelledby="import-env-title"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Upload size={14} />
-            <span id="import-env-title">Import .env into {environmentName}</span>
-          </div>
-          <button onClick={onClose} className="text-win-small px-2" aria-label="Close">
-            X
-          </button>
-        </div>
+        <DialogTitle
+          id="import-env-title"
+          icon={Upload}
+          title={`Import .env into ${environmentName}`}
+          onClose={onClose}
+        />
 
         <div className="p-3 space-y-2">
           {!done && (
@@ -160,7 +158,10 @@ export const ImportEnvDialog = ({ envId, environmentName, onClose }: ImportEnvDi
           {result && (
             <div
               className="win-border-sunken bg-input p-2 space-y-1 max-h-[200px] overflow-auto"
-              role="status"
+              tabIndex={0}
+              role="region"
+              aria-label="Import preview"
+              aria-live="polite"
             >
               {done && <p className="text-win-body font-semibold">Import complete.</p>}
               {rows.map(([label, keys, color]) =>
@@ -177,7 +178,6 @@ export const ImportEnvDialog = ({ envId, environmentName, onClose }: ImportEnvDi
           )}
 
           <div className="flex justify-end gap-2 pt-2 border-t border-border">
-            <Button onClick={onClose}>{done ? 'Close' : 'Cancel'}</Button>
             {!done &&
               (preview ? (
                 <Button
@@ -191,6 +191,7 @@ export const ImportEnvDialog = ({ envId, environmentName, onClose }: ImportEnvDi
                   {busy ? 'Checking...' : 'Preview'}
                 </Button>
               ))}
+            <Button onClick={onClose}>{done ? 'Close' : 'Cancel'}</Button>
           </div>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { AlertTriangle, XCircle, Info } from 'lucide-react';
@@ -59,12 +60,10 @@ export const ConfirmDialog = ({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[340px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <span>{title}</span>
-        </div>
+        <DialogTitle id="confirm-dialog-title" icon={Icon} title={title} onClose={onCancel} />
 
         {/* Content */}
         <div className="p-3">

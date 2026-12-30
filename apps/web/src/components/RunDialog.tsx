@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -97,12 +98,7 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
         aria-labelledby="run-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[440px] animate-win-open"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Terminal size={14} strokeWidth={1.5} />
-            <span id="run-title">Run</span>
-          </div>
-        </div>
+        <DialogTitle id="run-title" icon={Terminal} title="Run" onClose={onClose} />
         <form
           className="p-3 space-y-2 text-win-body"
           onSubmit={(e) => {

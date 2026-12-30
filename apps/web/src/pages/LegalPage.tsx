@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Panel } from '@/components/win95';
 import { Shield, AlertTriangle } from 'lucide-react';
-import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useEffect } from 'react';
 
 const LAST_UPDATED = '16 September 2026';
 const CONTACT = 'msbutt112004@gmail.com';
@@ -16,7 +16,7 @@ const Section = ({
   children: React.ReactNode;
 }) => (
   <section aria-labelledby={id} className="mb-6">
-    <h2 id={id} className="font-bold text-base mb-2">
+    <h2 id={id} className="font-bold text-win-section mb-2">
       {title}
     </h2>
     <div className="space-y-2 text-sm leading-relaxed">{children}</div>
@@ -29,35 +29,40 @@ const Section = ({
  * master key and can therefore decrypt anything kept here.
  */
 export const LegalPage = () => {
-  useDocumentTitle('Privacy and terms');
+  useEffect(() => {
+    const previous = document.title;
+    document.title = 'Privacy and Terms';
+    return () => {
+      document.title = previous;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-desktop p-4 flex justify-center">
-      <div className="win-border-raised bg-background w-full max-w-[760px] my-4 h-fit">
+      <div className="win-border-raised bg-background w-full max-w-prose my-4 h-fit">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Privacy and Terms</span>
+            <span>Privacy and Terms</span>
           </div>
         </div>
 
         <div className="p-win-md">
-          <h1 className="font-bold text-lg mb-1">Privacy and terms</h1>
+          <h1 className="font-bold text-lg mb-1">Privacy and Terms</h1>
           <p className="text-sm mb-4">
-            Last updated {LAST_UPDATED}. This describes how this particular deployment handles your
-            data. It is a plain description of what the software does, not legal advice.
+            Last updated {LAST_UPDATED}. This describes how this hosted instance handles your data.
+            It is a plain description of what the software does, not legal advice.
           </p>
 
           <Panel className="mb-6">
             <div className="flex items-start gap-3">
               <AlertTriangle size={24} className="text-warning flex-shrink-0" strokeWidth={1.5} />
               <p className="text-sm">
-                <strong>Read this part if you read nothing else.</strong> Secret values are
-                encrypted, but the person who runs this service holds the master key and can decrypt
-                anything stored here. Names, descriptions and labels are not encrypted at all. This
-                is a personal project on free hosting, with no backup guarantee and no multi-factor
-                authentication. Do not store anything whose loss or disclosure would genuinely hurt
-                you.
+                Secret values are encrypted, but the person who runs this service holds the master
+                key and can decrypt anything stored here. Names, descriptions and labels are not
+                encrypted at all. This is a personal project on free hosting, with no backup
+                guarantee and no multi-factor authentication. Do not store anything whose loss or
+                disclosure would genuinely hurt you.
               </p>
             </div>
           </Panel>
@@ -130,8 +135,8 @@ export const LegalPage = () => {
           <Section id="retention" title="Keeping and deleting your data">
             <p>
               Data is kept until you delete it. Deleting a secret removes its stored value and its
-              history; the audit record that it once existed remains, because an audit log that can
-              be edited is not an audit log.
+              history. The audit record remains. Anyone with write access to the database can change
+              the audit log.
             </p>
             <p>
               <strong>There is no self-service account deletion yet.</strong> Email {CONTACT} and
