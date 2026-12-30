@@ -9,7 +9,7 @@ a REST API and a single-binary CLI.
 [WebApp Deployment](https://devops.msbutt.com/)
 
 
-![The dashboard: counts, the secret health map, vaults and alerts](docs/images/dashboard.png)
+![The dashboard: totals, the secret health map, vaults and what needs attention](docs/images/dashboard.png)
 
 ## Contents
 
@@ -41,7 +41,7 @@ The web app is then on <http://localhost:5173> and the API on <http://localhost:
 
 | | |
 |---|---|
-| ![A vault with its environments, rotation and expiry badges](docs/images/vault.png) **A vault**: environments as tabs, rotation due dates and expiry badges | ![The reveal dialog with its auto-hide countdown](docs/images/reveal.png) **Revealing a value**: audited, and hidden again after 30 seconds |
+| ![A vault with its keys by environment and what is due next](docs/images/vault.png) **A vault**: which keys each environment has, and what is due next | ![The reveal dialog with its auto-hide countdown](docs/images/reveal.png) **Revealing a value**: the seals open, the reveal is logged, and hidden again after 30 seconds |
 | ![The history of a secret with restore buttons](docs/images/history.png) **History**: every past value, restorable as a new version | ![The audit log with filters and an event selected](docs/images/audit.png) **Audit log**: filter by vault, action, person or date |
 | ![Vault members and their permissions](docs/images/members.png) **Members**: per-vault roles, not just organization-wide | ![Signed-in sessions in settings](docs/images/sessions.png) **Sessions**: see where you are signed in and sign out a device |
 

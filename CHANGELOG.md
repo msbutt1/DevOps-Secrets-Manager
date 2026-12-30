@@ -6,6 +6,36 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Keys by environment** on a vault's page: one column per key, so a key that is missing from an
+  environment shows as a gap, and choosing the gap starts adding it
+- The public front page opens with the break-in picker, shows a working health map with example
+  data, and gives the setup as three steps to copy
+- A link to one break-in answer, such as `/?breakin=token`
+
+### Changed
+
+- Every console page is one window on a desktop, with its totals in a single strip
+- Revealing a value opens the seals it is stored under, and says which vault and environment it
+  belongs to
+- The dashboard and the health map count "needs attention" the same way, and each item opens the
+  exact secret
+- On a phone a secret takes two lines, so its buttons are always in reach, and audit events open in
+  a dialog
+- Rotating a vault key draws one block per secret, and no progress the server did not report
+- Revoking a service token or an invitation asks first
+- New secrets no longer promise more than the encryption gives: names, descriptions and labels are
+  not encrypted
+
+### Fixed
+
+- A failed export said nothing
+- **Export CSV** on the audit log exported only the page on screen; it now exports every match
+- A filter or search with no match claimed that there was no data
+- Audit events could not be opened from the keyboard
+- The front page moved while its font loaded
+
 ## [1.1.0] - 2026-12-29
 
 A clearer console, an optional public front page, current dependencies, and hosting for the
