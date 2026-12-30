@@ -56,13 +56,9 @@ func AcceptGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring,
 	if _, err := tx.Exec(ctx, `LOCK TABLE audit_logs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return nil, "", err
 	}
-	// Reading the whole log again here would hold up every writer. It is enough that these are
-	// still all the entries without a number, and unchanged: nothing else is signed, so an edit
-	// made elsewhere since findGap is still reported by verification.
-	var unnumbered int64
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM audit_logs WHERE seq IS NULL`).Scan(&unnumbered); err != nil {
-		return nil, "", err
-	}
+	// Reading the whole log again here would hold up every writer. It is enough that these entries
+	// are unchanged: nothing else is signed, so whatever else happened since findGap, such as one
+	// more entry without a number, is still reported by verification.
 	rows := make([]*chainRow, len(entries))
 	for i, e := range entries {
 		rows[i] = &chainRow{}
@@ -76,7 +72,7 @@ func AcceptGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring,
 		}
 	}
 	gapDigest := digestGap(key, rows)
-	if unnumbered != chain.preCount+int64(len(entries)) || gapCode(gapDigest, len(entries)) != code {
+	if gapCode(gapDigest, len(entries)) != code {
 		return entries, code, fmt.Errorf("%w; nothing was changed", ErrGapChanged)
 	}
 
