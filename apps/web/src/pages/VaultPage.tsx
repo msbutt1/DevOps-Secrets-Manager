@@ -195,17 +195,23 @@ const VaultView = ({ id }: { id: string }) => {
   const link = `${wantedEnv}?${wantedKey}`;
   const [checkedLink, setCheckedLink] = useState<string | null>(null);
   const [linkTry, setLinkTry] = useState(0);
-  const linkPending = !!wantedEnv && checkedLink !== link;
+  const [failedLink, setFailedLink] = useState<string | null>(null);
+  // After a failure, any later success counts: the list also refreshes by itself on reconnecting
+  const recovered = failedLink === link && !envsError && !refetchingEnvs;
+  const linkPending = !!wantedEnv && checkedLink !== link && !recovered;
   useEffect(() => {
     if (!wantedEnv) return;
     let current = true;
     // Joins the request that opening the page has already started
     refetchEnvs({ cancelRefetch: false }).then(({ isError }) => {
-      if (current && !isError) setCheckedLink(link);
+      if (!current) return;
+      if (isError) setFailedLink(link);
+      else setCheckedLink(link);
     });
     return () => {
       current = false;
       setCheckedLink(null);
+      setFailedLink(null);
     };
   }, [wantedEnv, link, linkTry, refetchEnvs]);
   useEffect(() => {

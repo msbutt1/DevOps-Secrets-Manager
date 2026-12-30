@@ -261,7 +261,7 @@ export const DashboardPage = () => {
     >
       <div className="space-y-win-sm">
         {/* Absent when the API is older than this page */}
-        {healthMap && <HealthMap data={healthMap} />}
+        {freshMap && <HealthMap data={freshMap} />}
         {healthMapFailed && (
           <Panel>
             <p role="alert" className="text-win-body text-warning">
@@ -377,8 +377,8 @@ export const DashboardPage = () => {
               ))}
               {attention.length > MAX_ATTENTION && (
                 <p className="px-2 py-1 text-center text-muted-foreground">
-                  The {MAX_ATTENTION} most urgent of {mayBeMore ? 'at least ' : ''}
-                  {attention.length}.
+                  The {MAX_ATTENTION} most urgent
+                  {!checking && ` of ${mayBeMore ? 'at least ' : ''}${attention.length}`}.
                 </p>
               )}
               {alertsError && (

@@ -364,6 +364,17 @@ describe('VaultPage', () => {
     expect(filter()).toHaveValue('NEW');
   });
 
+  it('follows the link once the connection is back, without being asked', async () => {
+    vi.mocked(environmentsApi.list).mockRejectedValueOnce(new Error('Down'));
+    const client = show('/vaults/a?env=production&q=CHARLIE', (c) =>
+      c.setQueryData(['environments', 'list', 'a'], [{ id: 'a-development', name: 'development' }]),
+    );
+    await screen.findByRole('button', { name: 'Try Again' });
+    // What returning to the tab or reconnecting does
+    await act(() => client.refetchQueries({ queryKey: ['environments'] }));
+    expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+  });
+
   it('waits for a fresh list before giving up on the environment a link names', async () => {
     let finish!: (environments: never) => void;
     vi.mocked(environmentsApi.list).mockReturnValue(new Promise((resolve) => (finish = resolve)));
