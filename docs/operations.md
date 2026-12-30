@@ -97,10 +97,34 @@ go run ./apps/api/cmd/keys verify-audit --expect-head 1234:<hash>
 
 [SECURITY.md](../SECURITY.md#tamper-evidence-in-the-audit-log) says what this cannot detect.
 
-**When upgrading to the first version with the chain**, stop the old API before the new one
-starts. An entry written by the old version after the chain has begun has no number, and
-verification reports it as `inserted` from then on. The same happens if you roll back to the old
-version and upgrade again.
+### Entries written during a deploy
+
+A version from before the chain that writes an entry after the chain has begun leaves it without
+a number, and verification reports `BROKEN at seq 0: inserted`. Render and Fly start the new
+instance before they stop the old one, so **the first upgrade to a version with the chain can do
+this** if anyone uses the app during the switch. So can rolling back to an older version and
+upgrading again. Where you can, stop the old API before the new one starts.
+
+If it has happened, first list the entries. This changes nothing:
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap     # in the Docker image: ./keys accept-audit-gap
+```
+
+It prints each one's ID, time, action and resource type. Check them against what you expect from
+the deploy window: nothing proves who wrote them, and a row inserted by hand looks the same. If
+they are right, run it again with the number it printed, then verify:
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap --yes 3
+go run ./apps/api/cmd/keys verify-audit
+```
+
+Accepting records an `audit.gap_accepted` entry with their count and digest and chains them after
+it. A head you noted earlier still verifies. The entry has no user and no organization, so the
+audit page does not show it to anyone; `verify-audit` lists every accepted gap. The command
+refuses, and changes nothing, if the other unnumbered entries are not exactly the ones sealed
+when the chain began.
 
 ## Monitoring
 

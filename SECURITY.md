@@ -107,6 +107,20 @@ written before the upgrade that added the chain are sealed together, by count an
 the API first starts afterwards. Nothing in the application updates or deletes audit entries:
 vaults, environments and secrets are soft-deleted.
 
+**Accepting a gap.** An entry written by an older API instance during an overlapping deploy has
+no number. `keys accept-audit-gap` lets an operator take such entries into the chain. Accepting
+vouches for entries the API cannot prove it wrote: anyone able to insert rows could produce the
+same thing, and would be relying on the operator to accept them. That is why the command lists
+them first, needs their number to go ahead, is never run by the API, and leaves a permanent
+`audit.gap_accepted` entry. It refuses if the older entries no longer match what was sealed.
+
+**An altered chain record stops the log.** If the chain's head record or key has been changed, or
+the chain record removed while chained entries exist, the API will not write new audit entries until it is dealt with,
+rather than sign over what was done. The actions themselves still go ahead, and each entry that
+is not recorded is logged as an error. This is deliberate, and it means someone with database
+write access can switch auditing off this way: alert on `failed to append audit log` in the
+API's logs.
+
 Check the log with `keys verify-audit` (see
 [docs/operations.md](docs/operations.md#checking-the-audit-log)). Nothing checks it on its own,
 and there is no API endpoint or screen for it.
