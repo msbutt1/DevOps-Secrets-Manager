@@ -44,6 +44,9 @@ a demo that needs no server.
 
 ### Changed
 
+- `APP_SERVER_HOST` limits the API to one address; `scripts/dev-env.sh` sets it to this machine
+- CI upgrades a seeded database from the last release, with both versions running for a while, and
+  goes back to it from the backup
 - A busy or restarting server no longer sends people who are logged in to the login page; the page
   says so and opens when the server answers. Restoring sessions is limited to 120 per minute per
   address, up from 30, so that an office can share one
