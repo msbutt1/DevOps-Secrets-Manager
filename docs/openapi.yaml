@@ -227,6 +227,11 @@ paths:
         Returns an access token and a refresh token. With `use_cookie: true` (the web app) the
         refresh token is set as an `HttpOnly`, `SameSite=Strict` cookie (`__Host-dsm_refresh`, or
         `dsm_refresh` in development) and left out of the body, so page scripts cannot read it.
+
+        Accounts with two-factor login answer a correct email and password with `401 mfa_required`
+        and no tokens; send the request again with `code`. A wrong code counts towards the account
+        lockout exactly like a wrong password. `mfa_required` is only returned after a correct
+        password.
       operationId: login
       security: []
       requestBody:
@@ -245,7 +250,9 @@ paths:
               schema: { $ref: '#/components/schemas/AuthTokens' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401':
-          description: Wrong email or password (`invalid_credentials`)
+          description: |
+            Wrong email or password (`invalid_credentials`), a two-factor code is needed
+            (`mfa_required`), or the code is wrong or already used (`invalid_mfa_code`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -332,7 +339,8 @@ paths:
         Sets a new password and signs out every other session of the user by revoking their
         refresh tokens; the session making the request stays signed in. Access tokens already
         issued to other sessions stay valid until they expire (at most 15 minutes). Audited as
-        `user.password_changed` with the number of sessions ended.
+        `user.password_changed` with the number of sessions ended. Limited to 10 requests per 15
+        minutes per user.
       operationId: changePassword
       requestBody:
         required: true
@@ -341,6 +349,7 @@ paths:
             schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
       responses:
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Password changed
@@ -413,6 +422,142 @@ paths:
                 properties:
                   sessions_revoked: { type: integer }
         '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/mfa/setup:
+    post:
+      tags: [Authentication]
+      summary: Start two-factor setup
+      description: |
+        Returns a new TOTP secret (RFC 6238, SHA-1, 6 digits, 30 s) for an authenticator app.
+        Two-factor login stays off until `/auth/mfa/enable` confirms it. Calling this again
+        replaces an unconfirmed secret.
+      operationId: setupMfa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaSetupRequest' }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '200':
+          description: The pending secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSetup' }
+        '400':
+          description: Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Already on (`mfa_already_enabled`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/mfa/enable:
+    post:
+      tags: [Authentication]
+      summary: Turn on two-factor login
+      description: |
+        Confirms the pending secret with a code from it. Returns ten single-use recovery codes,
+        which are never shown again, and signs out every other session. Audited as
+        `user.mfa_enabled`.
+      operationId: enableMfa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaEnableRequest' }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '200':
+          description: Two-factor login is on
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400':
+          description: Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Already on (`mfa_already_enabled`) or setup not started (`mfa_not_pending`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/mfa/disable:
+    post:
+      tags: [Authentication]
+      summary: Turn off two-factor login
+      description: |
+        Needs the current password and an authenticator code or a recovery code. Audited as
+        `user.mfa_disabled` (and `user.mfa_recovery_used` when a recovery code was used).
+      operationId: disableMfa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaConfirmRequest' }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '204':
+          description: Two-factor login is off
+        '400':
+          description: Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Not on (`mfa_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/mfa/recovery-codes:
+    post:
+      tags: [Authentication]
+      summary: Replace recovery codes
+      description: |
+        Needs the current password and an authenticator code (a recovery code is not accepted).
+        Every earlier recovery code stops working. Audited as
+        `user.mfa_recovery_codes_replaced`.
+      operationId: replaceMfaRecoveryCodes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaConfirmRequest' }
+      responses:
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '200':
+          description: The new codes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400':
+          description: Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Not on (`mfa_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /orgs:
     get:
@@ -1746,6 +1891,9 @@ components:
         use_cookie:
           type: boolean
           description: Set the refresh token as an HttpOnly cookie instead of returning it (default false)
+        code:
+          type: string
+          description: Two-factor or recovery code, for accounts that answer `mfa_required`
 
     RefreshRequest:
       type: object
@@ -1823,6 +1971,43 @@ components:
         organizations:
           type: array
           items: { $ref: '#/components/schemas/UserOrganization' }
+        mfa_enabled:
+          type: boolean
+          description: Whether logging in also needs a two-factor code
+
+    MfaSetupRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, format: password }
+
+    MfaEnableRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, description: 'Six-digit code from the authenticator app' }
+
+    MfaConfirmRequest:
+      type: object
+      required: [password, code]
+      properties:
+        password: { type: string, format: password }
+        code: { type: string, description: 'Authenticator code; turning two-factor off also accepts a recovery code' }
+
+    MfaSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: { type: string, description: 'Base32, for typing into the authenticator app' }
+        otpauth_uri: { type: string, description: 'The same secret as an otpauth URI, for a QR code' }
+
+    RecoveryCodes:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
 
     Organization:
       type: object
@@ -2255,6 +2440,10 @@ components:
         - secret.restored
         - env.imported
         - audit.gap_accepted
+        - user.mfa_enabled
+        - user.mfa_disabled
+        - user.mfa_recovery_used
+        - user.mfa_recovery_codes_replaced
 
     AuditEvent:
       type: object

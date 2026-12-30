@@ -215,6 +215,10 @@ development and nginx in Docker). `docs/openapi.yaml` describes every endpoint.
 | POST | `/auth/login` | Log in |
 | POST | `/auth/refresh` | Exchange a refresh token for new tokens |
 | POST | `/auth/logout` | Revoke a refresh token |
+| POST | `/auth/mfa/setup` | Start two-factor setup: returns a secret for an authenticator app |
+| POST | `/auth/mfa/enable` | Turn two-factor login on; returns recovery codes, signs out other sessions |
+| POST | `/auth/mfa/disable` | Turn it off (password and a code) |
+| POST | `/auth/mfa/recovery-codes` | Replace the recovery codes |
 | GET | `/auth/me` | Current user and organizations |
 | POST | `/auth/change-password` | Change password (signs out other sessions) |
 | GET | `/auth/sessions` | List your signed-in sessions |
@@ -279,12 +283,12 @@ master key can be replaced without re-encrypting secret values:
    `MASTER_KEK`, set `MASTER_KEK_VERSION=2`, and restart the API. New vaults use version 2;
    existing ones are still read with version 1.
 3. Run `make rotate-kek` (or `keys rotate-kek` in the API image). It re-wraps every vault's data
-   key, including deleted vaults, one vault per transaction, and the audit log chain's key; it is
-   safe to run again if interrupted.
+   key, including deleted vaults, one vault per transaction, and the audit log chain's key, and
+   re-encrypts two-factor secrets; it is safe to run again if interrupted.
 4. When `make keys-status` shows nothing on version 1, remove it from `MASTER_KEK_PREVIOUS` and
    restart.
 
-The API refuses to start if any vault uses a version that is not configured, so a key cannot be
+The API refuses to start if any vault or two-factor secret uses a version that is not configured, so a key cannot be
 dropped too early.
 
 ### Rotating a vault's data key
@@ -294,6 +298,17 @@ master key), an owner or admin can give the vault a new data key with **Rotate K
 `POST /vaults/{id}/rotate-key`. Every secret value in the vault, including deleted ones, is
 re-encrypted in one transaction and the old key is discarded. Writes that race with the rotation
 wait for it and retry under the new key. The rotation is recorded as `vault.key_rotated`.
+
+### Two-factor login
+
+Anyone can turn it on under **Settings, Security**: scan the QR code with an authenticator app
+(it is drawn in the browser; nothing is sent anywhere else), enter a code, and save the ten
+recovery codes, which are shown only once. From then on the web app and `secrets login` ask for
+a code after the password. Service tokens are not affected.
+
+Someone who has lost both the authenticator and the recovery codes needs the person who runs the
+server. Check who is asking first, then run `keys disable-mfa <email>`
+(see [docs/operations.md](docs/operations.md#two-factor-lockouts)).
 
 ### Sessions and tokens
 

@@ -72,10 +72,18 @@ func NewRouter(authHandlers *AuthHandlers, vaultHandlers *VaultHandlers, environ
 		r.Post("/logout", authHandlers.HandleLogout)
 		// Protected routes - require authentication
 		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/me", authHandlers.HandleMe)
-		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Post("/change-password", authHandlers.HandleChangePassword)
+		// Someone who took over a session must not be able to guess the password behind it
+		r.With(authmiddleware.AuthMiddleware(jwtSecret), rl.limit("change-password", 10, 15*time.Minute, byUser)).Post("/change-password", authHandlers.HandleChangePassword)
 		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/sessions", authHandlers.HandleListSessions)
 		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Delete("/sessions/{id}", authHandlers.HandleRevokeSession)
 		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Post("/sessions/revoke-others", authHandlers.HandleRevokeOtherSessions)
+		r.Route("/mfa", func(r chi.Router) {
+			r.Use(authmiddleware.AuthMiddleware(jwtSecret))
+			r.With(rl.limit("mfa-setup", 10, 15*time.Minute, byUser)).Post("/setup", authHandlers.HandleMFASetup)
+			r.With(rl.limit("mfa-enable", 10, 15*time.Minute, byUser)).Post("/enable", authHandlers.HandleMFAEnable)
+			r.With(rl.limit("mfa-disable", 10, 15*time.Minute, byUser)).Post("/disable", authHandlers.HandleMFADisable)
+			r.With(rl.limit("mfa-recovery-codes", 10, 15*time.Minute, byUser)).Post("/recovery-codes", authHandlers.HandleMFARecoveryCodes)
+		})
 	})
 
 	// Organization routes (protected)

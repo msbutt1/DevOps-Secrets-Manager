@@ -11,6 +11,10 @@ pub enum ApiError {
     #[error("Authentication failed: {0}")]
     AuthError(String),
 
+    /// The password was accepted and the account also needs a two-factor code.
+    #[error("Authentication failed: {0}")]
+    MfaRequired(String),
+
     #[error("{message} (HTTP {status})")]
     Api {
         status: u16,
@@ -39,6 +43,9 @@ struct ErrorBody {
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
+    /// Two-factor or recovery code; left out unless asked for, as older APIs reject the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -231,10 +238,16 @@ impl ApiClient {
         }
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Result<Tokens, ApiError> {
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<Tokens, ApiError> {
         let request = LoginRequest {
             email: email.to_string(),
             password: password.to_string(),
+            code: code.map(str::to_string),
         };
 
         let response = self
@@ -246,6 +259,9 @@ impl ApiClient {
 
         if !response.status().is_success() {
             return Err(match Self::error_from(response).await {
+                ApiError::Api { code, message, .. } if code == "mfa_required" => {
+                    ApiError::MfaRequired(message)
+                }
                 ApiError::Api { message, .. } => ApiError::AuthError(message),
                 other => other,
             });
@@ -648,6 +664,45 @@ mod tests {
             .await;
         let client = ApiClient::with_tokens(server.uri(), tokens_for(&server.uri()));
         client.delete_secret("s1").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn login_reports_that_a_code_is_needed_and_sends_it_when_given() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/auth/login"))
+            .and(body_json(
+                serde_json::json!({"email": "a@example.test", "password": "pw"}),
+            ))
+            .respond_with(ResponseTemplate::new(401).set_body_json(
+                serde_json::json!({"error": "mfa_required", "message": "Enter a code"}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/auth/login"))
+            .and(body_json(serde_json::json!(
+                {"email": "a@example.test", "password": "pw", "code": "AAAA-BBBB"}
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"access_token": "access-1", "refresh_token": "refresh-1"}),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = ApiClient::with_tokens(server.uri(), tokens_for(&server.uri()));
+        let err = client
+            .login("a@example.test", "pw", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ApiError::MfaRequired(_)), "{err}");
+        let tokens = client
+            .login("a@example.test", "pw", Some("AAAA-BBBB"))
+            .await
+            .unwrap();
+        assert_eq!(tokens.access_token, "access-1");
     }
 
     #[tokio::test]

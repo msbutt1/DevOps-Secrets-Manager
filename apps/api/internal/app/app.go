@@ -103,6 +103,7 @@ func New(pool *pgxpool.Pool, cfg Config) (http.Handler, error) {
 		cfg.Logger,
 		auditService,
 		inviteService,
+		cfg.Keyring,
 	)
 	secretService := secrets.NewSecretService(secretRepo, environmentRepo, vaultRepo, auditService, cfg.Keyring)
 	policyService := policy.NewPolicyService(pool)

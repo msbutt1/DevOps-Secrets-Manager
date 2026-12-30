@@ -34,6 +34,10 @@ secrets login
 
 This will prompt for your email and password, then securely store authentication tokens.
 
+If your account uses two-factor login, it then asks for the code from your authenticator app; a
+recovery code works too. To script it, pass `--code` or set `SECRETS_MFA_CODE`. A code works only
+once, so automation should use a service token (`SECRETS_TOKEN`) instead of a login.
+
 Logout and clear stored credentials:
 
 ```bash

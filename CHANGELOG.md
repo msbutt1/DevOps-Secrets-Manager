@@ -13,6 +13,11 @@ All notable changes to this project are recorded here. The format follows
   inserted or cut off. Entries an older instance writes while this version is being deployed can
   be reviewed and taken into the chain with `keys accept-audit-gap`; see
   [docs/operations.md](docs/operations.md#checking-the-audit-log)
+- **Two-factor login** with an authenticator app (TOTP): turn it on under Settings with a QR code
+  drawn in the browser, keep ten single-use recovery codes, and enter a code at login in the web
+  app or `secrets login` (`--code` or `SECRETS_MFA_CODE`). Wrong codes count towards the account
+  lockout. `keys disable-mfa <email>` helps someone who lost their device and codes;
+  `keys rotate-kek` and `keys status` cover the encrypted secrets. Migration 000022
 - **Keys by environment** on a vault's page: one column per key, so a key that is missing from an
   environment shows as a gap, and choosing the gap starts adding it
 - The public front page opens with the break-in picker, shows a working health map with example
@@ -32,6 +37,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- Changing a password is limited to 10 attempts per 15 minutes per person
 - Every console page is one window on a desktop, with its totals in a single strip
 - Revealing a value opens the seals it is stored under, and says which vault and environment it
   belongs to
