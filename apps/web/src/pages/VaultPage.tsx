@@ -125,11 +125,14 @@ const VaultView = ({ id }: { id: string }) => {
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [deleteEnvConfirm, setDeleteEnvConfirm] = useState(false);
   const [deletingEnv, setDeletingEnv] = useState(false);
-  // Goes up when the confirmation is dismissed or the page is left, so that a check still running deletes nothing
+  // These go up when a confirmation is dismissed or the page is left, which stops whatever has not
+  // been sent yet
   const deleteEnvAttempt = useRef(0);
+  const bulkAttempt = useRef(0);
   useEffect(
     () => () => {
       deleteEnvAttempt.current += 1;
+      bulkAttempt.current += 1;
     },
     [],
   );
@@ -189,7 +192,22 @@ const VaultView = ({ id }: { id: string }) => {
   const wantedEnv = searchParams.get('env');
   const wantedKey = searchParams.get('q');
   const linkFound = !wantedEnv || environments.some((e) => e.name === wantedEnv);
-  const linkPending = !!wantedEnv && (envsLoading || refetchingEnvs || !!envsError);
+  const link = `${wantedEnv}?${wantedKey}`;
+  const [checkedLink, setCheckedLink] = useState<string | null>(null);
+  const [linkTry, setLinkTry] = useState(0);
+  const linkPending = !!wantedEnv && checkedLink !== link;
+  useEffect(() => {
+    if (!wantedEnv) return;
+    let current = true;
+    // Joins the request that opening the page has already started
+    refetchEnvs({ cancelRefetch: false }).then(({ isError }) => {
+      if (current && !isError) setCheckedLink(link);
+    });
+    return () => {
+      current = false;
+      setCheckedLink(null);
+    };
+  }, [wantedEnv, link, linkTry, refetchEnvs]);
   useEffect(() => {
     if ((!wantedEnv && !wantedKey) || linkPending) return;
     if (linkFound) {
@@ -322,12 +340,16 @@ const VaultView = ({ id }: { id: string }) => {
   );
 
   const handleBulkDelete = async () => {
+    const attempt = ++bulkAttempt.current;
     setBulkDeleting(true);
+    let deleted = 0;
     const ids = selected.map((s) => s.id);
     const failures: string[] = [];
     for (const id of ids) {
+      if (attempt !== bulkAttempt.current) break;
       try {
         await deleteSecretMutation.mutateAsync(id);
+        deleted += 1;
       } catch {
         failures.push(allSecrets.find((s) => s.id === id)?.keyName ?? id);
       }
@@ -335,7 +357,12 @@ const VaultView = ({ id }: { id: string }) => {
     setBulkDeleting(false);
     setBulkDeleteConfirm(false);
     setSelectedSecrets(new Set());
-    if (failures.length > 0) {
+    if (attempt !== bulkAttempt.current) {
+      toast({
+        title: `Stopped after ${deleted} of ${ids.length}`,
+        description: 'Secrets already deleted cannot be brought back.',
+      });
+    } else if (failures.length > 0) {
       toast({
         title: 'Some secrets were not deleted',
         description: failures.join(', '),
@@ -469,7 +496,8 @@ const VaultView = ({ id }: { id: string }) => {
           action="load this vault"
           onRetry={() => {
             refetchVault();
-            refetchEnvs();
+            if (linkPending) setLinkTry((n) => n + 1);
+            else refetchEnvs();
           }}
           isRetrying={refetchingVault || refetchingEnvs}
         />
@@ -639,7 +667,7 @@ const VaultView = ({ id }: { id: string }) => {
                     aria-label="Filter secrets by name"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
-                    className="col-span-2 sm:w-[200px]"
+                    className="col-span-2 sm:min-w-[120px] sm:max-w-[200px] sm:flex-1"
                   />
 
                   {selected.length > 0 && (
@@ -1042,7 +1070,10 @@ const VaultView = ({ id }: { id: string }) => {
         confirmTextLabel="phrase"
         isBusy={bulkDeleting}
         onConfirm={handleBulkDelete}
-        onCancel={() => setBulkDeleteConfirm(false)}
+        onCancel={() => {
+          bulkAttempt.current += 1;
+          setBulkDeleteConfirm(false);
+        }}
       />
 
       <ConfirmDialog

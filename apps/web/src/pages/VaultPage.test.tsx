@@ -27,7 +27,12 @@ const secrets: Record<string, string[]> = {
 
 const Go = () => {
   const navigate = useNavigate();
-  return <button onClick={() => navigate('/vaults/b')}>Go to vault b</button>;
+  return (
+    <>
+      <button onClick={() => navigate('/vaults/b')}>Go to vault b</button>
+      <button onClick={() => navigate('/vaults/a?env=staging&q=NEW')}>Follow a link</button>
+    </>
+  );
 };
 
 function show(at = '/vaults/a', prepare?: (client: QueryClient) => void) {
@@ -320,6 +325,43 @@ describe('VaultPage', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Try Again' }));
     expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+  });
+
+  it('stops a bulk delete when it is cancelled, and says how far it got', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Select all secrets in this environment' }),
+    );
+    let finish!: () => void;
+    const remove = vi
+      .spyOn(secretsApi, 'delete')
+      .mockReturnValue(new Promise<never>((resolve) => (finish = resolve as () => void)));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'delete 2' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await act(async () => finish());
+    expect(await screen.findByText('Stopped after 1 of 2')).toBeInTheDocument();
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the environments again when a link arrives while the vault is open', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    vi.mocked(environmentsApi.list).mockResolvedValue([
+      { id: 'a-development', name: 'development' },
+      { id: 'a-staging', name: 'staging' },
+    ] as never);
+    vi.mocked(secretsApi.list).mockResolvedValue([{ id: 'NEW', keyName: 'NEW' }] as never);
+    fireEvent.click(screen.getByRole('button', { name: 'Follow a link' }));
+    expect(await screen.findByRole('tab', { name: /^staging/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(filter()).toHaveValue('NEW');
   });
 
   it('waits for a fresh list before giving up on the environment a link names', async () => {

@@ -143,9 +143,9 @@ export const DashboardPage = () => {
   const {
     data: alerts = [],
     isError: alertsError,
-    isSuccess: alertsLoaded,
+    isPending: alertsPending,
   } = useDashboardAlerts(orgId);
-  const { data: healthMap, isError: healthMapFailed } = useHealthMap(orgId);
+  const { data: healthMap, isError: healthMapFailed, isPending: mapPending } = useHealthMap(orgId);
   const createVaultMutation = useCreateVault();
   const apiHealthy = !healthError && health?.status === 'ok';
 
@@ -167,8 +167,10 @@ export const DashboardPage = () => {
   // One definition of "needs attention": the map's. The alerts look further ahead, so they only
   // add what the map cannot know: people, secrets past the length the API cuts it to, or
   // everything when the API is older than this page
-  const mapComplete = !!healthMap && healthMap.secrets.length >= healthMap.total;
-  const mapped = new Set(healthMap?.secrets.map((secret) => secret.secretId));
+  // A map that could not be refreshed may be missing the newest trouble
+  const freshMap = healthMapFailed ? null : healthMap;
+  const mapComplete = !!freshMap && freshMap.secrets.length >= freshMap.total;
+  const mapped = new Set(freshMap?.secrets.map((secret) => secret.secretId));
   const secretAlerts = new Map<string, DashboardAlert>();
   if (!mapComplete) {
     for (const alert of alerts) {
@@ -180,16 +182,14 @@ export const DashboardPage = () => {
       }
     }
   }
-  const inMap: AttentionItem[] = (healthMap?.secrets ?? [])
-    .filter(needsAttention)
-    .map((secret) => ({
-      id: secret.secretId,
-      to: secretPath(secret),
-      title: secret.keyName,
-      where: `${secret.vaultName} / ${secret.environmentName}`,
-      status: describeHealth(secret),
-      state: secret.state,
-    }));
+  const inMap: AttentionItem[] = (freshMap?.secrets ?? []).filter(needsAttention).map((secret) => ({
+    id: secret.secretId,
+    to: secretPath(secret),
+    title: secret.keyName,
+    where: `${secret.vaultName} / ${secret.environmentName}`,
+    status: describeHealth(secret),
+    state: secret.state,
+  }));
   const attention: AttentionItem[] = [
     ...[...[...secretAlerts.values()].map(fromAlert), ...inMap].sort(
       (a, b) =>
@@ -200,14 +200,16 @@ export const DashboardPage = () => {
   ];
   // The API stops at MAX_ALERTS, and its alerts leave out rotations that are only coming up
   const mayBeMore = !mapComplete || alertsError || alerts.length >= MAX_ALERTS;
-  const attentionText =
-    attention.length > 0
+  const checking = mapPending || alertsPending;
+  const attentionText = checking
+    ? 'Checking for attention'
+    : attention.length > 0
       ? `${mayBeMore ? 'At least ' : ''}${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`
       : !mayBeMore
         ? 'Nothing needs attention'
-        : alertsLoaded
-          ? 'No alerts'
-          : 'Attention unknown';
+        : alertsError
+          ? 'Attention unknown'
+          : 'No alerts';
 
   // Loading state
   if (vaultsLoading || auditLoading || statsLoading) {
@@ -243,7 +245,10 @@ export const DashboardPage = () => {
         count(stats.secrets, 'secret'),
         count(stats.vaults, 'vault'),
         count(stats.environments, 'environment'),
-        <span key="attention" className={attention.length > 0 ? 'font-semibold text-warning' : ''}>
+        <span
+          key="attention"
+          className={!checking && attention.length > 0 ? 'font-semibold text-warning' : ''}
+        >
           {attentionText}
         </span>,
         <span key="people" title={`Logged in within ${stats.activeWindowDays} days`}>
@@ -341,11 +346,13 @@ export const DashboardPage = () => {
               <AlertTriangle size={14} strokeWidth={1.5} className="text-warning" />
               <h2 className="text-win-section font-semibold">Needs attention</h2>
               <span className="ml-auto text-muted-foreground">
-                {!mayBeMore
-                  ? attention.length
-                  : attention.length > 0
-                    ? `at least ${attention.length}`
-                    : 'unknown'}
+                {checking
+                  ? ''
+                  : !mayBeMore
+                    ? attention.length
+                    : attention.length > 0
+                      ? `at least ${attention.length}`
+                      : 'unknown'}
               </span>
             </div>
 
@@ -377,7 +384,7 @@ export const DashboardPage = () => {
               {alertsError && (
                 <div className="px-2 py-4 text-center text-warning">Could not load the alerts.</div>
               )}
-              {!alertsError && attention.length === 0 && (
+              {!alertsError && !checking && attention.length === 0 && (
                 <div className="px-2 py-4 text-center text-muted-foreground">
                   {mapComplete ? (
                     <>

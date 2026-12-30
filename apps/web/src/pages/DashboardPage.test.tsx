@@ -71,7 +71,10 @@ const map = {
   ],
 } as HealthMap;
 
-function show(healthMap: HealthMap | null, alerts: DashboardAlert[] | Error = [alert]) {
+function show(
+  healthMap: HealthMap | null,
+  alerts: DashboardAlert[] | Error | Promise<never> = [alert],
+) {
   vi.spyOn(vaultsApi, 'list').mockResolvedValue([]);
   vi.spyOn(auditApi, 'list').mockResolvedValue({ data: [], total: 0 } as never);
   vi.spyOn(healthApi, 'check').mockResolvedValue({ status: 'ok', uptimeSeconds: 1 } as never);
@@ -174,6 +177,14 @@ describe('DashboardPage', () => {
     await waitFor(() =>
       expect(screen.getByTestId('status')).toHaveTextContent('At least 51 need attention'),
     );
+  });
+
+  it('does not give an all-clear while half the answer is still loading', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show({ total: 1, secrets: [map.secrets[1]] } as HealthMap, new Promise<never>(() => {}));
+    await screen.findByRole('heading', { name: 'Secret Health' });
+    expect(screen.getByTestId('status')).toHaveTextContent('Checking for attention');
+    expect(screen.queryByText(/Nothing is expired/)).not.toBeInTheDocument();
   });
 
   it('gives a lower bound when the alerts did not load', async () => {
