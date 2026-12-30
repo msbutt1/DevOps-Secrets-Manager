@@ -503,7 +503,7 @@ func (h *AuthHandlers) handleAuthError(w http.ResponseWriter, r *http.Request, e
 		w.Header().Set("Retry-After", strconv.Itoa(int(locked.RetryAfter().Seconds())))
 		h.respondError(w, http.StatusTooManyRequests, "account_locked", "Too many failed login attempts. Try again in "+locked.RetryAfter().String()+".")
 	case errors.Is(err, auth.ErrMFARequired):
-		h.respondError(w, http.StatusUnauthorized, "mfa_required", "This account uses two-factor login. Enter a code from your authenticator app or a recovery code.")
+		h.respondError(w, http.StatusUnauthorized, "mfa_required", "This account uses two-factor login. Enter a code from your authenticator app or a recovery code. If there is no field for it, reload the page or update the command line tool.")
 	case errors.Is(err, auth.ErrInvalidMFACode):
 		h.respondError(w, http.StatusUnauthorized, "invalid_mfa_code", invalidMFACodeMessage)
 	case errors.Is(err, auth.ErrMFAAlreadyEnabled):

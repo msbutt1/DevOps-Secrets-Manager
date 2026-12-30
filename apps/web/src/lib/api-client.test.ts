@@ -60,10 +60,13 @@ describe('auth token handling', () => {
     expect(isAuthenticated()).toBe(false);
   });
 
-  it.each([429, 500, 503])('cannot tell whether there is a session on a %i', async (status) => {
-    fetchMock.mockResolvedValue(json(status, {}));
-    await expect(authApi.restoreSession()).rejects.toMatchObject({ status });
-  });
+  it.each([408, 429, 500, 503])(
+    'cannot tell whether there is a session on a %i',
+    async (status) => {
+      fetchMock.mockResolvedValue(json(status, {}));
+      await expect(authApi.restoreSession()).rejects.toMatchObject({ status });
+    },
+  );
 
   it('stays signed in when the server is restarting as the access token expires', async () => {
     fetchMock.mockResolvedValueOnce(json(200, { access_token: 'old', expires_in: 900 }));

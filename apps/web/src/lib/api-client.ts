@@ -176,6 +176,10 @@ const postRefresh = () =>
     body: '{}',
   });
 
+/** Whether an answer says nothing about the request itself: a timeout, a limit or a failure. */
+export const isTemporary = (status: number) =>
+  status === 408 || status === 425 || status === 429 || status >= 500;
+
 /** The refresh cookie is missing, expired or revoked. */
 class SessionEndedError extends Error {}
 
@@ -194,7 +198,7 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       await new Promise((resolve) => setTimeout(resolve, 200));
       response = await postRefresh();
     }
-    if (response.status === 429 || response.status >= 500) {
+    if (isTemporary(response.status)) {
       throw new ApiRequestError(
         'The server is busy or restarting. Try again in a moment.',
         'unavailable',

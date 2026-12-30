@@ -63,6 +63,23 @@ describe('restoring the session on page load', () => {
     expect(screen.getByText('the dashboard')).toBeInTheDocument();
   });
 
+  it('says so when the server takes long, and still uses its answer', async () => {
+    let answer = (_: Response) => {};
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('/auth/refresh')
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : Promise.resolve(json(200, { id: 'u1', organizations: [] })),
+    );
+    await show();
+    expect(screen.queryByText('The server is not answering')).not.toBeInTheDocument();
+    await settle(8_000);
+    expect(screen.getByText('The server is not answering')).toBeInTheDocument();
+    answer(json(200, { access_token: 'a', expires_in: 900 }));
+    await settle();
+    expect(screen.getByText('the dashboard')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the session when only loading the profile fails', async () => {
     let profile = 500;
     fetchMock.mockImplementation(async (url: string) =>
