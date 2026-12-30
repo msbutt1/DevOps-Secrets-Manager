@@ -46,7 +46,7 @@ export const LoadingState = ({
         {Array.from({ length: rows }).map((_, rowIdx) => (
           <div
             key={rowIdx}
-            className={`p-2 border-b border-border/50 ${rowIdx % 2 === 1 ? 'bg-background' : ''}`}
+            className={`p-2 border-b border-border/50 ${rowIdx % 2 === 1 ? 'bg-secondary/40' : ''}`}
           >
             <div className="flex gap-4">
               {Array.from({ length: columns }).map((_, colIdx) => (

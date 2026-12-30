@@ -1,22 +1,29 @@
 import { useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { AlertTriangle, Check, KeyRound } from 'lucide-react';
 import { Button, Input } from '@/components/win95';
+import { DialogTitle } from '@/components/DialogTitle';
 import { ApiRequestError } from '@/lib/api-client';
 import { useDialog } from '@/hooks/use-dialog';
 import { useRotateVaultKey } from '@/hooks/use-vaults';
 import type { Vault } from '@/types/api';
 
-const BLOCKS = 48;
-const STEP_MS = 60;
+/** Beyond this many the drawing stops growing and says so */
+const MAX_BLOCKS = 240;
 
 interface RotateKeyDialogProps {
   vault: Vault;
+  /** How many secrets the vault holds, so that one block is one secret */
+  secretCount: number;
   isOpen: boolean;
   onClose: () => void;
 }
 
-/** Gives the vault a new data key. The blocks fill while the server works and finish when it does. */
-export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps) => {
+/**
+ * Gives the vault a new data key. The server re-encrypts everything in one transaction, so there is
+ * no progress to show: the blocks stay hatched until it answers, then change over in one sweep.
+ */
+export const RotateKeyDialog = ({ vault, secretCount, isOpen, onClose }: RotateKeyDialogProps) => {
   const rotate = useRotateVaultKey();
   const { isPending, isSuccess, error, data, reset } = rotate;
   // Closing would not cancel the rotation, so the dialog stays until the server answers
@@ -25,27 +32,17 @@ export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps
   };
   const dialogRef = useDialog<HTMLDivElement>(isOpen, requestClose);
   const [typed, setTyped] = useState('');
-  const [filled, setFilled] = useState(0);
 
   useEffect(() => {
     if (!isOpen) return;
     setTyped('');
-    setFilled(0);
     reset();
   }, [isOpen, reset]);
-
-  useEffect(() => {
-    if (!isPending) return;
-    setFilled(0);
-    // Stops short of full: only the server's answer completes the picture
-    const timer = setInterval(() => setFilled((n) => Math.min(n + 1, BLOCKS - 4)), STEP_MS);
-    return () => clearInterval(timer);
-  }, [isPending]);
 
   if (!isOpen) return null;
   // Only a clear refusal means nothing happened; a lost answer may hide a finished rotation
   const refused = error instanceof ApiRequestError && error.status < 500;
-  const done = isSuccess ? BLOCKS : filled;
+  const blocks = Math.min(secretCount, MAX_BLOCKS);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -57,12 +54,13 @@ export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps
         aria-labelledby="rotate-key-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[440px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <KeyRound size={14} strokeWidth={1.5} />
-            <span id="rotate-key-title">Rotate Vault Key</span>
-          </div>
-        </div>
+        <DialogTitle
+          id="rotate-key-title"
+          icon={KeyRound}
+          title="Rotate Vault Key"
+          onClose={requestClose}
+          closeDisabled={isPending}
+        />
 
         <div className="p-3 space-y-3 text-win-body">
           <p>
@@ -75,16 +73,28 @@ export const RotateKeyDialog = ({ vault, isOpen, onClose }: RotateKeyDialogProps
             its source.
           </p>
 
-          <div className="rotate-grid win-border-sunken bg-input" aria-hidden="true">
-            {Array.from({ length: BLOCKS }, (_, i) => (
-              <span
-                key={i}
-                className="health-swatch"
-                data-state={i < done ? 'ok' : 'none'}
-                data-head={isPending && i === done ? '' : undefined}
-              />
-            ))}
-          </div>
+          {blocks > 0 && (
+            <div>
+              <div
+                className="rotate-grid win-border-sunken bg-input"
+                data-phase={isSuccess ? 'done' : isPending ? 'working' : 'ready'}
+                aria-hidden="true"
+              >
+                {Array.from({ length: blocks }, (_, i) => (
+                  <span
+                    key={i}
+                    className="rotate-block"
+                    style={{ '--at': i / blocks } as CSSProperties}
+                  />
+                ))}
+              </div>
+              <p className="mt-1 text-center text-muted-foreground">
+                {secretCount > blocks
+                  ? `The first ${blocks} of ${secretCount} secrets`
+                  : `One block for each of the ${secretCount} ${secretCount === 1 ? 'secret' : 'secrets'} in this vault`}
+              </p>
+            </div>
+          )}
 
           <div role="status" className="win-border-sunken px-2 py-1 min-h-[24px]">
             {isPending && 'Re-encrypting. This can take a moment for a large vault.'}

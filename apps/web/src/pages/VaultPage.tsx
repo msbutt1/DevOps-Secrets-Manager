@@ -1,13 +1,13 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
-import { Panel, Button, Input } from '@/components/win95';
+import { Button, Input } from '@/components/win95';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SecretFormDialog } from '@/components/SecretFormDialog';
 import { VaultFormDialog } from '@/components/VaultFormDialog';
 import { EnvironmentFormDialog } from '@/components/EnvironmentFormDialog';
 import { RevealSecretDialog } from '@/components/RevealSecretDialog';
-import { ExpiryBadge } from '@/components/ExpiryBadge';
 import { SecretHistoryDialog } from '@/components/SecretHistoryDialog';
 import { ImportEnvDialog } from '@/components/ImportEnvDialog';
 import { CopySecretsDialog } from '@/components/CopySecretsDialog';
@@ -15,7 +15,10 @@ import { formatDotenv } from '@/lib/dotenv';
 import { downloadText } from '@/lib/download';
 import { ApiRequestError, secretsApi } from '@/lib/api-client';
 import { forgetVault, rememberVault } from '@/lib/recent-vaults';
-import { rotationStatus } from '@/lib/rotation';
+import { classifyHealth, compareUrgency, describeHealth, needsAttention } from '@/lib/health-map';
+import type { HealthDates } from '@/lib/health-map';
+import { VaultDisk } from '@/components/health/VaultDisk';
+import { useHealthMap } from '@/hooks/use-dashboard';
 import { RotateKeyDialog } from '@/components/RotateKeyDialog';
 import { ServiceTokensDialog } from '@/components/ServiceTokensDialog';
 import { EmptyState } from '@/components/EmptyState';
@@ -35,11 +38,11 @@ import {
   History,
   Upload,
   Download,
-  EyeOff,
   Pencil,
   Trash2,
   AlertTriangle,
   ChevronLeft,
+  Database,
   Plus,
   Layers,
   Users,
@@ -76,6 +79,34 @@ const formatDateTime = (dateStr: string) => {
   });
 };
 
+/** What the health map would say about a secret listed here. */
+const healthOf = (secret: Secret): HealthDates => {
+  const expiresAt = secret.expiresAt ?? null;
+  const rotationDueAt = secret.rotationPolicy?.nextRotationAt ?? null;
+  return { expiresAt, rotationDueAt, state: classifyHealth(expiresAt, rotationDueAt) };
+};
+
+interface RowButtonProps {
+  label: string;
+  keyName: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}
+
+const RowButton = ({ label, keyName, onClick, disabled, children }: RowButtonProps) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    className="win-button row-button"
+    title={label}
+    aria-label={`${label} ${keyName}`}
+  >
+    {children}
+  </button>
+);
+
 const VaultView = ({ id }: { id: string }) => {
   const [activeEnv, setActiveEnv] = useState<EnvironmentName>('');
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,7 +133,8 @@ const VaultView = ({ id }: { id: string }) => {
   const [showTokens, setShowTokens] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
+  // A gap in the block strip was chosen: the new secret starts with that key
+  const [newKeyName, setNewKeyName] = useState('');
   const [exporting, setExporting] = useState(false);
 
   const closeRotateKey = useCallback(() => setShowRotateKey(false), []);
@@ -155,9 +187,7 @@ const VaultView = ({ id }: { id: string }) => {
   // Fetch secrets for the current environment
   const { data: allSecrets = [], isLoading: secretsLoading } = useSecrets(currentEnvId || '');
 
-  const { canCreate, canEdit, canReveal, canManageMembers } = usePermission(
-    vault?.userRole || 'viewer',
-  );
+  const { canCreate, canEdit, canReveal } = usePermission(vault?.userRole || 'viewer');
 
   // Mutations
   const createEnvMutation = useCreateEnvironment();
@@ -169,12 +199,20 @@ const VaultView = ({ id }: { id: string }) => {
   const createSecretMutation = useCreateSecret();
   const updateSecretMutation = useUpdateSecret();
 
-  // Filter secrets
-  const secrets = allSecrets.filter(
-    (s) =>
-      s.keyName.toLowerCase().includes(filter.toLowerCase()) ||
-      s.description?.toLowerCase().includes(filter.toLowerCase()),
-  );
+  // Most urgent first, then by name
+  const secrets = allSecrets
+    .filter(
+      (s) =>
+        s.keyName.toLowerCase().includes(filter.toLowerCase()) ||
+        s.description?.toLowerCase().includes(filter.toLowerCase()),
+    )
+    .map((secret) => ({ ...secret, health: healthOf(secret) }))
+    .sort((a, b) => compareUrgency(a.health, b.health) || a.keyName.localeCompare(b.keyName));
+
+  // The same answer the dashboard shows; null when the API is older than this page
+  const { data: healthMap } = useHealthMap(vault?.organizationId);
+  const vaultHealth = healthMap?.secrets.filter((s) => s.vaultId === id) ?? [];
+  const secretTotal = environments.reduce((sum, env) => sum + (env.secretCount || 0), 0);
 
   const existingEnvs = environments.map((e) => e.name);
 
@@ -282,7 +320,6 @@ const VaultView = ({ id }: { id: string }) => {
   const handleExport = useCallback(async () => {
     if (!currentEnvId) return;
     setExporting(true);
-    setExportError(null);
     try {
       const { secrets: values } = await secretsApi.exportEnvironment(currentEnvId);
       downloadText(
@@ -290,11 +327,11 @@ const VaultView = ({ id }: { id: string }) => {
         formatDotenv(values.map((s) => [s.key, s.value])),
       );
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Export failed');
+      showFailure('Could not export this environment')(err);
     } finally {
       setExporting(false);
     }
-  }, [currentEnvId, vault?.name, activeEnv]);
+  }, [currentEnvId, vault?.name, activeEnv, showFailure]);
 
   const handleCopySecret = useCallback(
     async (secretId: string) => {
@@ -333,27 +370,18 @@ const VaultView = ({ id }: { id: string }) => {
     }
   };
 
+  const back = (
+    <Link to="/vaults" className="inline-flex min-h-[24px] items-center gap-1 text-info underline">
+      <ChevronLeft size={12} strokeWidth={1.5} aria-hidden="true" />
+      Vaults
+    </Link>
+  );
+
   // Loading state
   if (vaultLoading || envsLoading) {
     return (
-      <AppLayout>
-        <div className="space-y-win-sm">
-          <div className="win-border-raised bg-background p-2">
-            <div className="flex items-center gap-2 mb-2">
-              <Link
-                to="/vaults"
-                className="text-info hover:underline text-win-body flex items-center gap-1"
-              >
-                <ChevronLeft size={12} strokeWidth={1.5} />
-                Vaults
-              </Link>
-            </div>
-            <LoadingState type="detail" rows={3} />
-          </div>
-          <Panel>
-            <LoadingState type="table" rows={5} columns={6} />
-          </Panel>
-        </div>
+      <AppLayout title="Vault" icon={Database} description={back}>
+        <LoadingState type="table" rows={5} columns={6} />
       </AppLayout>
     );
   }
@@ -361,27 +389,34 @@ const VaultView = ({ id }: { id: string }) => {
   // Error state
   if (vaultError || !vault) {
     return (
-      <AppLayout>
-        <div className="space-y-win-sm">
-          <div className="win-border-raised bg-background p-2">
-            <Link
-              to="/vaults"
-              className="text-info hover:underline text-win-body flex items-center gap-1"
-            >
-              <ChevronLeft size={12} strokeWidth={1.5} />
-              Vaults
-            </Link>
-          </div>
-          <ErrorMessage
-            error={vaultError || new Error('Vault not found')}
-            action="load this vault"
-            onRetry={() => refetchVault()}
-            isRetrying={refetchingVault}
-          />
-        </div>
+      <AppLayout title="Vault" icon={Database} description={back}>
+        <ErrorMessage
+          error={vaultError || new Error('Vault not found')}
+          action="load this vault"
+          onRetry={() => refetchVault()}
+          isRetrying={refetchingVault}
+        />
       </AppLayout>
     );
   }
+
+  const production = isProductionEnvironment(activeEnv);
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const index = environments.findIndex((env) => env.name === activeEnv);
+    const last = environments.length - 1;
+    const targets: Record<string, number> = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index <= 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    };
+    if (!(event.key in targets)) return;
+    event.preventDefault();
+    const target = environments[targets[event.key]];
+    setActiveEnv(target.name);
+    document.getElementById(`env-tab-${target.id}`)?.focus();
+  };
 
   // No environments state - set default to first available environment
   if (environments.length > 0 && !currentEnvId) {
@@ -389,61 +424,74 @@ const VaultView = ({ id }: { id: string }) => {
   }
 
   return (
-    <AppLayout>
-      <div className="space-y-win-sm">
-        {/* Breadcrumb & Vault Header */}
-        <div className="win-border-raised bg-background p-2">
-          <div className="flex items-center gap-2 mb-2">
-            <Link
-              to="/vaults"
-              className="text-info hover:underline text-win-body flex items-center gap-1"
-            >
-              <ChevronLeft size={12} strokeWidth={1.5} />
-              Vaults
-            </Link>
-            <span className="text-muted-foreground">/</span>
-            <span className="text-win-title font-semibold">{vault.name}</span>
+    <AppLayout
+      title={vault.name}
+      icon={Database}
+      description={
+        <>
+          <span className="flex items-center gap-2">
+            {back}
             <RoleBadge role={vault.userRole} size="sm" />
-          </div>
+          </span>
+          {vault.description && <p className="mt-1 text-foreground">{vault.description}</p>}
+          <p className="mt-1">
+            {vault.createdBy ? `Created by ${vault.createdBy} on ` : 'Created on '}
+            {formatDate(vault.createdAt)}, {vault.organizationName}
+          </p>
+        </>
+      }
+      actions={
+        <>
+          <PermissionGate permission="canManageMembers" userRole={vault.userRole}>
+            <Link to={`/vaults/${id}/access`} className="win-button !min-w-0">
+              <Users size={12} strokeWidth={1.5} aria-hidden="true" />
+              Members
+            </Link>
+            <Button
+              className="!min-w-0 flex items-center gap-1"
+              onClick={() => setShowRotateKey(true)}
+              title="Give this vault a new encryption key"
+            >
+              <RefreshCw size={12} strokeWidth={1.5} aria-hidden="true" />
+              Rotate Key
+            </Button>
+          </PermissionGate>
+          <PermissionGate permission="canWrite" userRole={vault.userRole}>
+            <Button
+              className="!min-w-0 flex items-center gap-1"
+              onClick={() => setShowEditVault(true)}
+            >
+              <Pencil size={12} strokeWidth={1.5} aria-hidden="true" />
+              Edit
+            </Button>
+          </PermissionGate>
+        </>
+      }
+    >
+      <div className="space-y-win-sm">
+        {vaultHealth.length > 0 && (
+          <VaultDisk
+            environments={environments}
+            secrets={vaultHealth}
+            activeEnvironment={activeEnv}
+            onOpen={(environment, keyName) => {
+              setActiveEnv(environment);
+              setFilter(keyName);
+            }}
+            onAdd={
+              canCreate
+                ? (environment, keyName) => {
+                    setActiveEnv(environment);
+                    setNewKeyName(keyName);
+                    setShowCreateSecret(true);
+                  }
+                : undefined
+            }
+          />
+        )}
 
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-win-body text-muted-foreground">{vault.description}</p>
-              <p className="text-win-small text-muted-foreground mt-1">
-                {vault.createdBy ? `Created by ${vault.createdBy} on ` : 'Created on '}
-                {formatDate(vault.createdAt)} — {vault.organizationName}
-              </p>
-            </div>
-            <div className="w-full sm:w-auto grid grid-cols-3 sm:flex gap-1">
-              <PermissionGate permission="canManageMembers" userRole={vault.userRole}>
-                <Link to={`/vaults/${id}/access`} className="win-button !min-w-0 shrink-0">
-                  <Users size={12} strokeWidth={1.5} aria-hidden="true" />
-                  Members
-                </Link>
-                <Button
-                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                  onClick={() => setShowRotateKey(true)}
-                  title="Give this vault a new encryption key"
-                >
-                  <RefreshCw size={12} strokeWidth={1.5} />
-                  Rotate Key
-                </Button>
-              </PermissionGate>
-              <PermissionGate permission="canWrite" userRole={vault.userRole}>
-                <Button
-                  className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                  onClick={() => setShowEditVault(true)}
-                >
-                  <Pencil size={12} strokeWidth={1.5} />
-                  Edit
-                </Button>
-              </PermissionGate>
-            </div>
-          </div>
-        </div>
-
-        {/* Environment Tabs */}
-        <div className="win-border-raised bg-background">
+        {/* Environments */}
+        <div className="win-border-groove">
           {environments.length === 0 ? (
             <div className="p-2">
               <EmptyState
@@ -454,207 +502,209 @@ const VaultView = ({ id }: { id: string }) => {
             </div>
           ) : (
             <>
-              <div className="flex border-b border-border overflow-x-auto">
-                {environments.map((env) => (
-                  <button
-                    key={env.id}
-                    onClick={() => setActiveEnv(env.name)}
-                    className={`px-4 py-2 text-win-body border-r border-border flex shrink-0 items-center gap-2 ${
-                      activeEnv === env.name
-                        ? 'bg-background font-semibold border-b-2 border-b-primary'
-                        : 'bg-secondary hover:bg-background'
-                    } ${isProductionEnvironment(env.name) ? 'text-warning' : ''}`}
-                  >
-                    <Layers size={12} strokeWidth={1.5} />
-                    {env.name.toUpperCase()}
-                    <span className="text-win-small text-muted-foreground">
-                      ({env.secretCount || 0})
-                    </span>
-                  </button>
-                ))}
-                <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
-                  <button
+              <div className="flex items-end gap-1 px-2 pt-2">
+                <div
+                  role="tablist"
+                  aria-label="Environments"
+                  className="env-tabs"
+                  onKeyDown={onTabKeyDown}
+                >
+                  {environments.map((env) => (
+                    <button
+                      key={env.id}
+                      id={`env-tab-${env.id}`}
+                      role="tab"
+                      aria-selected={activeEnv === env.name}
+                      aria-controls="environment-panel"
+                      tabIndex={activeEnv === env.name ? 0 : -1}
+                      onClick={() => setActiveEnv(env.name)}
+                      className={`env-tab ${isProductionEnvironment(env.name) ? 'text-warning' : ''}`}
+                    >
+                      <Layers size={12} strokeWidth={1.5} aria-hidden="true" />
+                      {env.name}
+                      <span className="text-muted-foreground">({env.secretCount || 0})</span>
+                    </button>
+                  ))}
+                </div>
+                <PermissionGate permission="canWrite" userRole={vault.userRole}>
+                  <Button
                     onClick={() => setShowCreateEnv(true)}
-                    className="px-3 py-2 text-win-body bg-secondary hover:bg-background flex items-center gap-1 text-info"
+                    className="!min-w-0 mb-1 flex shrink-0 items-center gap-1"
+                    aria-label="Add environment"
                   >
-                    <Plus size={12} strokeWidth={1.5} />
+                    <Plus size={12} strokeWidth={1.5} aria-hidden="true" />
                     Add
-                  </button>
-                </PermissionGate>
-                <div className="flex-1 border-b border-border" />
-                <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
-                  <button
-                    onClick={() => setDeleteEnvConfirm(true)}
-                    disabled={!currentEnvId}
-                    className="px-3 py-2 text-win-body bg-secondary hover:bg-background flex items-center gap-1 text-warning disabled:opacity-50"
-                    title={`Delete the ${activeEnv} environment and its secrets`}
-                  >
-                    <Trash2 size={12} strokeWidth={1.5} />
-                    Delete Environment
-                  </button>
+                  </Button>
                 </PermissionGate>
               </div>
 
-              {/* Production Warning */}
-              {isProductionEnvironment(activeEnv) && (
-                <div className="bg-warning/10 border-b-2 border-warning px-3 py-2 flex items-center gap-2">
-                  <AlertTriangle size={14} className="text-warning" strokeWidth={1.5} />
-                  <span className="text-win-body">
-                    <strong>PRODUCTION ENVIRONMENT</strong> — Changes affect live systems. All
-                    actions are logged.
-                  </span>
-                </div>
-              )}
-
-              {/* Toolbar */}
-              <div className="p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 border-b border-border">
-                <Input
-                  placeholder="Filter secrets..."
-                  aria-label="Filter secrets by name"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  className="col-span-2 sm:w-[200px]"
-                />
-
-                {selectedSecrets.size > 0 && (
-                  <div className="col-span-2 flex items-center gap-2 sm:ml-2">
-                    <span className="text-win-small text-muted-foreground">
-                      {selectedSecrets.size} selected
+              <div
+                role="tabpanel"
+                id="environment-panel"
+                aria-labelledby={currentEnvId ? `env-tab-${currentEnvId}` : undefined}
+                className="border-t border-border"
+              >
+                {/* Production Warning */}
+                {production && (
+                  <p className="flex items-center justify-center gap-2 border-b border-warning bg-warning/10 px-3 py-2">
+                    <AlertTriangle
+                      size={14}
+                      className="shrink-0 text-warning"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      <strong>This is production.</strong> Changes affect live systems, and every
+                      action is logged.
                     </span>
-                    <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
-                      <Button
-                        className="!min-w-0 flex items-center gap-1 text-warning"
-                        onClick={() => setBulkDeleteConfirm(true)}
-                      >
-                        <Trash2 size={12} strokeWidth={1.5} />
-                        Delete
-                      </Button>
-                    </PermissionGate>
-                  </div>
+                  </p>
                 )}
 
-                <div className="hidden sm:block flex-1" />
+                {/* Toolbar */}
+                <div className="p-2 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 border-b border-border">
+                  <Input
+                    placeholder="Filter secrets..."
+                    aria-label="Filter secrets by name"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    className="col-span-2 sm:w-[200px]"
+                  />
 
-                <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
-                  <Button
-                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                    onClick={() => setShowImport(true)}
-                    disabled={!currentEnvId}
-                  >
-                    <Upload size={12} strokeWidth={1.5} />
-                    Import
-                  </Button>
-                </PermissionGate>
+                  {selectedSecrets.size > 0 && (
+                    <div className="col-span-2 flex items-center gap-2 sm:ml-2">
+                      <span className="text-win-small text-muted-foreground">
+                        {selectedSecrets.size} selected
+                      </span>
+                      <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
+                        <Button
+                          className="!min-w-0 flex items-center gap-1 text-warning"
+                          onClick={() => setBulkDeleteConfirm(true)}
+                        >
+                          <Trash2 size={12} strokeWidth={1.5} />
+                          Delete
+                        </Button>
+                      </PermissionGate>
+                    </div>
+                  )}
 
-                {ROLE_PERMISSIONS[vault?.userRole ?? 'viewer'].canWrite && (
+                  <div className="hidden sm:block flex-1" />
+
+                  <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
+                    <Button
+                      className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                      onClick={() => setShowImport(true)}
+                      disabled={!currentEnvId}
+                    >
+                      <Upload size={12} strokeWidth={1.5} aria-hidden="true" />
+                      Import
+                    </Button>
+                  </PermissionGate>
+
+                  {ROLE_PERMISSIONS[vault?.userRole ?? 'viewer'].canWrite && (
+                    <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
+                      <Button
+                        className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                        onClick={() => setShowCopy(true)}
+                        disabled={!currentEnvId || environments.length < 2}
+                        title="Copy values from another environment of this vault"
+                      >
+                        <Copy size={12} strokeWidth={1.5} />
+                        Copy From
+                      </Button>
+                    </PermissionGate>
+                  )}
+
                   <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
                     <Button
                       className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                      onClick={() => setShowCopy(true)}
-                      disabled={!currentEnvId || environments.length < 2}
-                      title="Copy values from another environment of this vault"
+                      onClick={handleExport}
+                      disabled={!currentEnvId || exporting || secrets.length === 0}
+                      title="Download every value in this environment as a .env file (audited)"
                     >
-                      <Copy size={12} strokeWidth={1.5} />
-                      Copy From
+                      <Download size={12} strokeWidth={1.5} />
+                      {exporting ? 'Exporting...' : 'Export'}
                     </Button>
                   </PermissionGate>
-                )}
 
-                <PermissionGate permission="canReveal" userRole={vault?.userRole || 'viewer'}>
-                  <Button
-                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                    onClick={handleExport}
-                    disabled={!currentEnvId || exporting || secrets.length === 0}
-                    title="Download every value in this environment as a .env file (audited)"
+                  <PermissionGate
+                    permission="canManageMembers"
+                    userRole={vault?.userRole || 'viewer'}
                   >
-                    <Download size={12} strokeWidth={1.5} />
-                    {exporting ? 'Exporting...' : 'Export'}
-                  </Button>
-                </PermissionGate>
+                    <Button
+                      className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
+                      onClick={() => setShowTokens(true)}
+                      disabled={!currentEnvId}
+                    >
+                      <KeyRound size={12} strokeWidth={1.5} />
+                      Service Tokens
+                    </Button>
+                  </PermissionGate>
 
-                <PermissionGate
-                  permission="canManageMembers"
-                  userRole={vault?.userRole || 'viewer'}
-                >
-                  <Button
-                    className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
-                    onClick={() => setShowTokens(true)}
-                    disabled={!currentEnvId}
-                  >
-                    <KeyRound size={12} strokeWidth={1.5} />
-                    Service Tokens
-                  </Button>
-                </PermissionGate>
-
-                <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
-                  <Button
-                    className="col-span-2 !min-w-0 shrink-0 flex items-center justify-center gap-1"
-                    onClick={() => setShowCreateSecret(true)}
-                    disabled={!currentEnvId}
-                  >
-                    <Plus size={12} strokeWidth={1.5} />
-                    Add Secret
-                  </Button>
-                </PermissionGate>
-              </div>
-
-              {/* Secrets Table */}
-              {secretsLoading ? (
-                <div className="m-2">
-                  <LoadingState type="table" rows={3} columns={6} />
+                  <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
+                    <Button
+                      className="col-span-2 !min-w-0 shrink-0 flex items-center justify-center gap-1"
+                      onClick={() => setShowCreateSecret(true)}
+                      disabled={!currentEnvId}
+                    >
+                      <Plus size={12} strokeWidth={1.5} />
+                      Add Secret
+                    </Button>
+                  </PermissionGate>
                 </div>
-              ) : secrets.length === 0 ? (
-                <div className="m-2">
-                  {currentEnvId ? (
+
+                {/* Secrets Table */}
+                {secretsLoading ? (
+                  <div className="m-2">
+                    <LoadingState type="table" rows={3} columns={6} />
+                  </div>
+                ) : allSecrets.length > 0 && secrets.length === 0 ? (
+                  <div className="m-2 win-border-sunken bg-input px-2 py-6 text-center">
+                    <p className="mb-2">
+                      No secret in {activeEnv} matches <strong>{filter}</strong>.
+                    </p>
+                    <Button onClick={() => setFilter('')}>Clear filter</Button>
+                  </div>
+                ) : secrets.length === 0 ? (
+                  <div className="m-2">
                     <EmptyState
                       type="secrets"
                       actionLabel={canCreate ? 'Add First Secret' : undefined}
                       onAction={canCreate ? () => setShowCreateSecret(true) : undefined}
                     />
-                  ) : (
-                    <EmptyState
-                      type="environments"
-                      actionLabel={canCreate ? 'Create Environment First' : undefined}
-                      onAction={canCreate ? () => setShowCreateEnv(true) : undefined}
-                    />
-                  )}
-                </div>
-              ) : (
-                <div className="relative win-border-sunken bg-input m-2 overflow-x-auto">
-                  <table className="w-full min-w-[760px] text-win-body">
-                    <thead>
-                      <tr className="bg-secondary border-b border-border">
-                        <th className="w-[30px] px-2 py-1">
-                          <input
-                            type="checkbox"
-                            checked={selectedSecrets.size === secrets.length && secrets.length > 0}
-                            onChange={toggleAllSecrets}
-                            className="win-checkbox"
-                            aria-label="Select all secrets in this environment"
-                          />
-                        </th>
-                        <th className="text-left px-2 py-1 font-semibold">Name</th>
-                        <th className="text-left px-2 py-1 font-semibold w-[160px]">
-                          Last Updated
-                        </th>
-                        <th className="text-left px-2 py-1 font-semibold w-[100px]">Rotation</th>
-                        <th className="text-left px-2 py-1 font-semibold w-[100px]">Expires</th>
-                        <th className="text-left px-2 py-1 font-semibold w-[80px]">Labels</th>
-                        <th className="w-[120px]">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {secrets.map((secret, idx) => {
-                        const rotation = secret.rotationPolicy
-                          ? rotationStatus(secret.rotationPolicy.nextRotationAt)
-                          : null;
-
-                        return (
+                  </div>
+                ) : (
+                  <div className="m-2 win-border-sunken bg-input">
+                    <table className="secrets-table w-full text-win-body">
+                      <thead>
+                        <tr className="bg-secondary border-b border-border text-left">
+                          <th className="w-[30px] px-2 py-1">
+                            <input
+                              type="checkbox"
+                              checked={selectedSecrets.size === secrets.length}
+                              onChange={toggleAllSecrets}
+                              className="win-checkbox"
+                              aria-label="Select all secrets in this environment"
+                            />
+                          </th>
+                          <th className="px-2 py-1 font-semibold">Name</th>
+                          <th className="px-2 py-1 font-semibold w-[220px]">Next due</th>
+                          <th className="hidden lg:table-cell px-2 py-1 font-semibold w-[190px]">
+                            Last updated
+                          </th>
+                          <th className="px-2 py-1 font-semibold w-[170px]">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {secrets.map((secret, idx) => (
                           <tr
                             key={secret.id}
                             className={`border-b border-border/50 ${
-                              idx % 2 === 1 ? 'bg-background' : ''
-                            } ${selectedSecrets.has(secret.id) ? 'bg-primary/10' : ''}`}
+                              selectedSecrets.has(secret.id)
+                                ? 'bg-primary/10'
+                                : idx % 2 === 1
+                                  ? 'bg-secondary/40'
+                                  : ''
+                            }`}
                           >
                             <td className="px-2 py-1">
                               <input
@@ -666,140 +716,146 @@ const VaultView = ({ id }: { id: string }) => {
                               />
                             </td>
                             <td className="px-2 py-1">
-                              <div className="font-mono font-semibold">{secret.keyName}</div>
+                              <div className="font-mono font-semibold break-all">
+                                {secret.keyName}
+                              </div>
                               {secret.description && (
-                                <div className="text-win-small text-muted-foreground">
-                                  {secret.description}
+                                <div className="text-muted-foreground">{secret.description}</div>
+                              )}
+                              {secret.metadata && Object.keys(secret.metadata).length > 0 && (
+                                <div className="flex items-start gap-1 text-muted-foreground">
+                                  <Tag
+                                    size={10}
+                                    strokeWidth={1.5}
+                                    className="mt-[3px] shrink-0"
+                                    aria-label="Labels"
+                                  />
+                                  <span className="break-all">
+                                    {Object.entries(secret.metadata)
+                                      .map(([key, value]) => `${key}: ${value}`)
+                                      .join(', ')}
+                                  </span>
                                 </div>
                               )}
                             </td>
-                            <td className="px-2 py-1 text-win-small">
+                            <td className="px-2 py-1">
+                              <span
+                                className={`flex items-center gap-2 ${needsAttention(secret.health) ? 'font-semibold' : ''}`}
+                                title={
+                                  secret.rotationPolicy
+                                    ? `Rotates every ${secret.rotationPolicy.intervalDays} days`
+                                    : undefined
+                                }
+                              >
+                                <span
+                                  className="health-swatch"
+                                  data-state={secret.health.state}
+                                  aria-hidden="true"
+                                />
+                                {describeHealth(secret.health)}
+                              </span>
+                            </td>
+                            <td className="hidden lg:table-cell px-2 py-1">
                               <div>
                                 {formatDateTime(secret.lastUpdatedAt ?? secret.updatedAt ?? '')}
                               </div>
-                              <div className="text-muted-foreground">{secret.lastUpdatedBy}</div>
-                            </td>
-                            <td className="px-2 py-1">
-                              {secret.rotationPolicy && rotation ? (
-                                <div
-                                  className={`flex flex-col ${rotation.state === 'overdue' ? 'text-destructive font-semibold' : rotation.state === 'due' ? 'text-warning font-semibold' : ''}`}
-                                  title={`Every ${secret.rotationPolicy.intervalDays} days; next rotation ${new Date(secret.rotationPolicy.nextRotationAt).toLocaleDateString()}`}
-                                >
-                                  <span className="flex items-center gap-1">
-                                    <RefreshCw size={10} strokeWidth={1.5} />
-                                    {secret.rotationPolicy.intervalDays}d
-                                  </span>
-                                  <span className="text-win-small">{rotation.label}</span>
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </td>
-                            <td className="px-2 py-1">
-                              <ExpiryBadge expiresAt={secret.expiresAt} />
-                            </td>
-                            <td className="px-2 py-1">
-                              {secret.metadata && Object.keys(secret.metadata).length > 0 ? (
-                                <div className="flex items-center gap-1">
-                                  <Tag size={10} strokeWidth={1.5} />
-                                  <span>{Object.keys(secret.metadata).length}</span>
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
+                              <div className="text-muted-foreground break-all">
+                                {secret.lastUpdatedBy}
+                              </div>
                             </td>
                             <td className="px-2 py-1">
                               <div className="flex gap-1">
-                                <PermissionGate
-                                  permission="canReveal"
-                                  userRole={vault?.userRole || 'viewer'}
-                                >
-                                  <button
-                                    onClick={() => {
-                                      openReveal(secret);
-                                      setRevealedValue(null);
-                                    }}
-                                    className="win-button !min-w-0 !px-1 !py-[2px]"
-                                    title="Reveal"
+                                {canReveal && (
+                                  <RowButton
+                                    label="Reveal"
+                                    keyName={secret.keyName}
+                                    onClick={() => openReveal(secret)}
                                   >
-                                    <Eye size={12} />
-                                  </button>
-                                </PermissionGate>
-                                <PermissionGate
-                                  permission="canReveal"
-                                  userRole={vault?.userRole || 'viewer'}
-                                >
-                                  <button
+                                    <Eye size={12} aria-hidden="true" />
+                                  </RowButton>
+                                )}
+                                {canReveal && (
+                                  <RowButton
+                                    label={copiedSecretId === secret.id ? 'Copied' : 'Copy'}
+                                    keyName={secret.keyName}
                                     onClick={() => handleCopySecret(secret.id)}
                                     disabled={copyingSecretId === secret.id}
-                                    className="win-button !min-w-0 !px-1 !py-[2px]"
-                                    title={
-                                      copiedSecretId === secret.id ? 'Copied!' : 'Copy to clipboard'
-                                    }
                                   >
                                     {copyingSecretId === secret.id ? (
-                                      <Loader2 size={12} className="animate-spin" />
+                                      <Loader2
+                                        size={12}
+                                        className="animate-spin"
+                                        aria-hidden="true"
+                                      />
                                     ) : copiedSecretId === secret.id ? (
-                                      <Check size={12} className="text-success" />
+                                      <Check
+                                        size={12}
+                                        className="text-success"
+                                        aria-hidden="true"
+                                      />
                                     ) : (
-                                      <Copy size={12} />
+                                      <Copy size={12} aria-hidden="true" />
                                     )}
-                                  </button>
-                                </PermissionGate>
-                                <button
+                                  </RowButton>
+                                )}
+                                <RowButton
+                                  label="History"
+                                  keyName={secret.keyName}
                                   onClick={() => setHistorySecret(secret)}
-                                  className="win-button !min-w-0 !px-1 !py-[2px]"
-                                  title={`History (version ${secret.version})`}
-                                  aria-label={`History of ${secret.keyName}`}
                                 >
-                                  <History size={12} />
-                                </button>
-                                <PermissionGate
-                                  permission="canWrite"
-                                  userRole={vault?.userRole || 'viewer'}
-                                >
-                                  <button
+                                  <History size={12} aria-hidden="true" />
+                                </RowButton>
+                                {canEdit && (
+                                  <RowButton
+                                    label="Edit"
+                                    keyName={secret.keyName}
                                     onClick={() => setEditSecret(secret)}
-                                    className="win-button !min-w-0 !px-1 !py-[2px]"
-                                    title="Edit"
                                   >
-                                    <Pencil size={12} />
-                                  </button>
-                                </PermissionGate>
-                                <PermissionGate
-                                  permission="canWrite"
-                                  userRole={vault?.userRole || 'viewer'}
-                                >
-                                  <button
+                                    <Pencil size={12} aria-hidden="true" />
+                                  </RowButton>
+                                )}
+                                {canEdit && (
+                                  <RowButton
+                                    label="Delete"
+                                    keyName={secret.keyName}
                                     onClick={() => setDeleteConfirm(secret.id)}
-                                    className="win-button !min-w-0 !px-1 !py-[2px]"
-                                    title="Delete"
                                   >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </PermissionGate>
+                                    <Trash2 size={12} aria-hidden="true" />
+                                  </RowButton>
+                                )}
                               </div>
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
-              {/* Status Bar */}
-              <div className="px-2 py-1 border-t border-border text-win-small text-muted-foreground flex justify-between">
-                <span>
-                  {secrets.length} {secrets.length === 1 ? 'secret' : 'secrets'} in {activeEnv}
-                </span>
+                <div className="flex min-h-[34px] items-center justify-between gap-2 border-t border-border px-2 py-1">
+                  <span role="status">
+                    {filter
+                      ? `${secrets.length} of ${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`
+                      : `${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`}
+                  </span>
+                  <PermissionGate permission="canWrite" userRole={vault.userRole}>
+                    <Button
+                      onClick={() => setDeleteEnvConfirm(true)}
+                      disabled={!currentEnvId}
+                      className="!min-w-0 flex shrink-0 items-center gap-1 text-warning"
+                      title={`Delete the ${activeEnv} environment and its secrets`}
+                    >
+                      <Trash2 size={12} strokeWidth={1.5} aria-hidden="true" />
+                      Delete Environment
+                    </Button>
+                  </PermissionGate>
+                </div>
               </div>
             </>
           )}
         </div>
       </div>
 
-      {/* Reveal Secret Dialog */}
       <VaultFormDialog
         isOpen={showEditVault}
         vault={vault}
@@ -850,6 +906,8 @@ const VaultView = ({ id }: { id: string }) => {
       <RevealSecretDialog
         isOpen={!!revealSecret}
         secretName={revealSecret?.keyName || ''}
+        vaultName={vault.name}
+        environmentName={activeEnv}
         expiresAt={revealSecret?.expiresAt}
         secretValue={revealedValue}
         expiresIn={revealExpiresIn}
@@ -899,8 +957,10 @@ const VaultView = ({ id }: { id: string }) => {
       <SecretFormDialog
         isOpen={showCreateSecret || !!editSecret}
         secret={editSecret}
+        initialName={newKeyName}
         onClose={() => {
           setShowCreateSecret(false);
+          setNewKeyName('');
           setEditSecret(null);
         }}
         onSave={(data) => {
@@ -925,6 +985,7 @@ const VaultView = ({ id }: { id: string }) => {
               {
                 onSuccess: () => {
                   setShowCreateSecret(false);
+                  setNewKeyName('');
                 },
                 onError: showFailure('Could not create the secret'),
               },
@@ -962,7 +1023,12 @@ const VaultView = ({ id }: { id: string }) => {
           onClose={() => setShowTokens(false)}
         />
       )}
-      <RotateKeyDialog vault={vault} isOpen={showRotateKey} onClose={closeRotateKey} />
+      <RotateKeyDialog
+        vault={vault}
+        secretCount={secretTotal}
+        isOpen={showRotateKey}
+        onClose={closeRotateKey}
+      />
     </AppLayout>
   );
 };

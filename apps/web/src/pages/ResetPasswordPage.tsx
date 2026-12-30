@@ -5,6 +5,7 @@ import { Shield, AlertTriangle, Check } from 'lucide-react';
 import { ApiRequestError, authApi } from '@/lib/api-client';
 import { passwordProblem } from '@/lib/password';
 import { PasswordStrengthHint } from '@/components/PasswordStrengthHint';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 export const ResetPasswordPage = () => {
@@ -49,12 +50,12 @@ export const ResetPasswordPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Reset Password</span>
+            <h1>Vault Console: Reset Password</h1>
           </div>
         </div>
 
@@ -147,7 +148,7 @@ export const ResetPasswordPage = () => {
           )}
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 

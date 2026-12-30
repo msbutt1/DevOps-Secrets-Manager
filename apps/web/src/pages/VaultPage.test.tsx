@@ -82,12 +82,12 @@ describe('VaultPage', () => {
     fireEvent.click(box('ALPHA'));
     fireEvent.click(box('BRAVO'));
     expect(screen.getByText(/^2 selected/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^PRODUCTION/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^production/ }));
     await screen.findByText('CHARLIE');
     expect(box('CHARLIE')).not.toBeChecked();
     expect(screen.queryByText(/^\d+ selected/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^DEVELOPMENT/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /^development/ }));
     await screen.findByText('ALPHA');
     expect(box('ALPHA')).not.toBeChecked();
     expect(box('BRAVO')).not.toBeChecked();
@@ -155,5 +155,37 @@ describe('VaultPage', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Reveal Secret Value' })).toBeEnabled(),
     );
+  });
+
+  it('says when the filter matches nothing, and clears it', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.change(filter(), { target: { value: 'zzz' } });
+    expect(screen.getByText(/No secret in development matches/)).toHaveTextContent('zzz');
+    expect(screen.queryByText(/Add First Secret/)).not.toBeInTheDocument();
+    expect(screen.getByText('0 of 2 secrets in development')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+    expect(screen.getByText('ALPHA')).toBeInTheDocument();
+  });
+
+  it('says so when the environment cannot be exported', async () => {
+    vi.spyOn(secretsApi, 'exportEnvironment').mockRejectedValue(new Error('Too many exports'));
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText('Could not export this environment')).toBeInTheDocument();
+    expect(screen.getByText('Too many exports')).toBeInTheDocument();
+  });
+
+  it('moves between environments with the arrow keys', async () => {
+    show();
+    await screen.findByText('ALPHA');
+    const tab = (name: RegExp) => screen.getByRole('tab', { name });
+    fireEvent.keyDown(tab(/^development/), { key: 'ArrowRight' });
+    expect(tab(/^production/)).toHaveAttribute('aria-selected', 'true');
+    expect(tab(/^production/)).toHaveFocus();
+    await screen.findByText('CHARLIE');
+    fireEvent.keyDown(tab(/^production/), { key: 'ArrowRight' });
+    expect(tab(/^development/)).toHaveAttribute('aria-selected', 'true');
   });
 });

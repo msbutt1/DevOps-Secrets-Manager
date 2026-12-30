@@ -14,6 +14,16 @@
   font-display: swap;
 }
 
+/* The same width as Pixelify Sans, so that nothing moves when the real font arrives */
+@font-face {
+  font-family: 'Pixelify Fallback';
+  src: local('Arial Bold'), local('Liberation Sans Bold'), local('Helvetica Bold');
+  font-weight: 500 700;
+  size-adjust: 106.7%;
+  ascent-override: 87%;
+  descent-override: 26%;
+}
+
 @layer base {
   :root {
     --desktop: 180 100% 25%; /* #008080 - behind windows on signed-out pages */
@@ -156,6 +166,40 @@
     user-select: none;
   }
 
+  .win-title-close {
+    @apply win-border-raised;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+  }
+
+  .win-title-close:active {
+    @apply win-border-sunken;
+  }
+
+  .win-title-close:disabled {
+    color: hsl(var(--border));
+  }
+
+  /* Totals in equal cells, never an orphan */
+  .status-strip {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+  }
+
+  @media (min-width: 640px) {
+    .status-strip {
+      grid-template-columns: none;
+      grid-auto-columns: 1fr;
+      grid-auto-flow: column;
+    }
+  }
+
   .win-title-bar-inactive {
     background: linear-gradient(90deg, hsl(var(--win-title-inactive)) 0%, hsl(0 0% 60%) 100%);
     color: hsl(var(--disabled));
@@ -179,8 +223,10 @@
     padding: 5px 11px 3px 13px;
   }
 
+  /* Etched, as the period did it: grey with a white edge, still readable */
   .win-button:disabled {
-    color: hsl(var(--disabled));
+    color: hsl(0 0% 38%);
+    text-shadow: 1px 1px 0 #fff;
     cursor: not-allowed;
   }
 
@@ -195,6 +241,11 @@
     background: hsl(var(--input));
     padding: 2px 4px;
     font-size: 12px;
+  }
+
+  .win-input::placeholder {
+    color: hsl(var(--muted-foreground));
+    opacity: 1;
   }
 
   .win-input:focus {
@@ -298,7 +349,7 @@
   }
 
   /* Secret health */
-  .health-map {
+  .health-map[data-long] {
     max-height: 340px;
     overflow: auto;
   }
@@ -388,15 +439,133 @@
 
   /* Vault key rotation: the block being written blinks between old and new */
   .rotate-grid {
-    display: grid;
-    grid-template-columns: repeat(16, 14px);
+    display: flex;
+    flex-wrap: wrap;
     justify-content: center;
     gap: 4px;
+    max-height: 200px;
+    overflow: auto;
     padding: 12px;
   }
 
-  .rotate-grid [data-head] {
-    background-color: hsl(var(--health-soon));
+  .rotate-block {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    border: 1px solid hsl(var(--border-darkest));
+    background: hsl(var(--input));
+  }
+
+  .rotate-block::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: hsl(var(--health-ok));
+    opacity: 0;
+  }
+
+  /* Hatched while the server works: it reports no progress, so none is drawn */
+  [data-phase='working'] .rotate-block {
+    background-image: repeating-linear-gradient(
+      45deg,
+      hsl(240 40% 45% / 0.5) 0 2px,
+      transparent 2px 5px
+    );
+  }
+
+  [data-phase='done'] .rotate-block::after {
+    opacity: 1;
+    transition: opacity 0.01s calc(var(--at) * 0.6s);
+  }
+
+  /* Keys by environment: one column per key, so a gap lines up with the keys around it */
+  .vault-disk {
+    --cell: 22px;
+    --label: 96px;
+    overflow-x: auto;
+    padding: 8px;
+  }
+
+  .vault-disk-row {
+    display: grid;
+    grid-template-columns: var(--label) repeat(var(--keys), var(--cell));
+    align-items: center;
+    gap: 4px;
+    min-width: max-content;
+    width: 100%;
+    width: calc(var(--label) + round(down, 100% - var(--label), var(--cell) + 4px));
+    margin: 4px 0;
+    /* Free space, as on the dashboard's map */
+    background-color: hsl(0 0% 94%);
+    background-image: linear-gradient(to right, hsl(var(--input)) 4px, transparent 0);
+    background-position-x: var(--label);
+    background-size: calc(var(--cell) + 4px) 100%;
+  }
+
+  .vault-disk-label {
+    position: sticky;
+    left: -8px;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    padding: 4px 8px;
+    background: hsl(var(--input));
+  }
+
+  .vault-disk-gap {
+    width: var(--cell);
+    height: var(--cell);
+    border: 1px dashed hsl(var(--border-dark));
+    background: hsl(var(--input));
+  }
+
+  .vault-disk-gap:is(:hover, :focus-visible) {
+    outline: 2px solid hsl(var(--foreground));
+    outline-offset: 1px;
+  }
+
+  /* Environment tabs: the chosen one joins the panel below it */
+  .env-tabs {
+    display: flex;
+    min-width: 0;
+    gap: 2px;
+    overflow-x: auto;
+  }
+
+  .env-tab {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 0 12px;
+    border: 2px solid;
+    border-color: hsl(var(--border-light)) hsl(var(--border-dark)) transparent
+      hsl(var(--border-light));
+    background: hsl(var(--background));
+  }
+
+  .env-tab[aria-selected='true'] {
+    border-top-color: hsl(var(--win-title-active));
+    background: hsl(var(--input));
+    font-weight: 600;
+  }
+
+  .env-tab:focus-visible {
+    outline: 2px solid hsl(var(--info));
+    outline-offset: -4px;
+  }
+
+  .row-button {
+    display: grid;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    place-items: center;
+  }
+
+  .row-button:active {
+    padding: 1px 0 0 1px;
   }
 
   /* Public page */
@@ -421,7 +590,7 @@
     text-align: center;
     text-wrap: balance;
     color: #fff;
-    font-family: 'Pixelify Sans', system-ui, sans-serif;
+    font-family: 'Pixelify Sans', 'Pixelify Fallback', system-ui, sans-serif;
     font-size: clamp(1.75rem, 4.5vw, 2.5rem);
     font-weight: 600;
     line-height: 1.1;
@@ -485,15 +654,47 @@
     font-size: 13px;
     font-weight: 600;
     text-align: center;
-    transition: background-color 0.2s steps(3);
+    /* Shutting runs from the inside out */
+    transition: background-color 0.2s steps(3) calc((2 - var(--depth)) * 120ms);
   }
 
   .seal[data-open='true'] > .seal-title {
     background: hsl(var(--warning));
+    transition-delay: calc(var(--depth) * 120ms);
   }
 
   .seal-body {
-    padding: clamp(6px, 2.5vw, 20px);
+    --inset: clamp(6px, 2.5vw, 20px);
+    position: relative;
+    padding: var(--inset);
+  }
+
+  /* A token has its own way in: a slot through each shut seal, one after the other */
+  [data-passes] .seal[data-open='false'] > .seal-body::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: calc(50% - 20px);
+    width: 40px;
+    height: var(--inset);
+    background: hsl(var(--warning));
+    transform-origin: top;
+    animation: slot 0.12s steps(4) calc(var(--depth) * 120ms) backwards;
+  }
+
+  /* Reveal dialog: the value shows once the last seal is open */
+  .reveal-slot {
+    display: grid;
+    min-height: 56px;
+    place-items: center;
+  }
+
+  .reveal-value {
+    max-height: 160px;
+    max-width: 100%;
+    overflow: auto;
+    font-size: 13px;
+    animation: unmask 0.2s steps(10) 0.36s backwards;
   }
 
   /* A sealed layer is hatched, like a security envelope */
@@ -507,9 +708,9 @@
 
   .seal-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    padding: 6px 10px;
+    grid-template-columns: 13ch 1fr;
+    gap: 8px;
+    padding: 6px;
   }
 
   .seal-row + .seal-row {
@@ -538,6 +739,10 @@
     color: hsl(var(--warning));
     font-weight: 700;
     clip-path: inset(0 100% 0 0);
+  }
+
+  .seal[data-open='true'] > .seal-body > .seal-values .seal-value > * {
+    transition-delay: 0.36s;
   }
 
   .seal[data-open='true'] > .seal-body > .seal-values .seal-cipher {
@@ -571,6 +776,7 @@
     font-weight: 600;
     padding: 2px 8px;
     min-width: unset;
+    min-height: 26px;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -632,7 +838,34 @@
   }
 }
 
+/* On a phone a secret takes two lines: what it is, then what can be done with it */
+@media (max-width: 767px) {
+  .secrets-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .secrets-table tr {
+    display: grid;
+    grid-template-columns: 30px 1fr;
+    padding: 4px 0;
+  }
+
+  .secrets-table td:nth-child(n + 3) {
+    grid-column: 2;
+  }
+}
+
 @media (min-width: 640px) {
+  .seal-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 6px 10px;
+  }
+
   .health-row {
     grid-template-columns: 160px 1fr;
     align-items: center;
@@ -650,8 +883,12 @@
     min-height: 40px;
   }
 
-  .health-blocks {
+  :is(.health-blocks, .vault-disk) {
     --cell: 28px;
+  }
+
+  .row-button {
+    min-width: 40px;
   }
 
   .win-checkbox {
@@ -667,7 +904,9 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
 
@@ -689,6 +928,18 @@
 
   .animate-win-minimize {
     animation: win-minimize 0.2s ease-in forwards;
+  }
+}
+
+@keyframes slot {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes unmask {
+  from {
+    clip-path: inset(0 100% 0 0);
   }
 }
 

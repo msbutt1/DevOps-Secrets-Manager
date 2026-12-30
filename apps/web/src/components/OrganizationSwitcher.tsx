@@ -8,7 +8,7 @@ export const OrganizationSwitcher = () => {
 
   return (
     <div className="flex items-center gap-1">
-      <label htmlFor="organization-switcher" className="text-win-small text-muted-foreground">
+      <label htmlFor="organization-switcher" className="sr-only">
         Organization:
       </label>
       <select

@@ -9,13 +9,32 @@ export const HEALTH_STATES: { state: HealthState; label: string }[] = [
   { state: 'none', label: 'No schedule' },
 ];
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The API's own rule, for places that hold a secret but not its health; keep the two in step. */
+export function classifyHealth(
+  expiresAt: string | null | undefined,
+  rotationDueAt: string | null | undefined,
+  now = Date.now(),
+): HealthState {
+  const expiry = expiresAt ? Date.parse(expiresAt) - now : Infinity;
+  const rotation = rotationDueAt ? Date.parse(rotationDueAt) - now : Infinity;
+  if (expiry <= 0) return 'expired';
+  if (rotation <= 0) return 'overdue';
+  if (expiry <= 14 * DAY_MS || rotation <= 7 * DAY_MS) return 'soon';
+  return expiresAt || rotationDueAt ? 'ok' : 'none';
+}
+
 const URGENCY = new Map(HEALTH_STATES.map(({ state }, index) => [state, index]));
 
 const date = (value: string) =>
   new Date(value).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
+/** What the wording depends on; the rest of a secret does not matter to it. */
+export type HealthDates = Pick<HealthMapSecret, 'state' | 'expiresAt' | 'rotationDueAt'>;
+
 /** Says in words what a block's colour and pattern mean, with the date that decides it. */
-export function describeHealth(secret: HealthMapSecret, now = Date.now()): string {
+export function describeHealth(secret: HealthDates, now = Date.now()): string {
   const { state, expiresAt, rotationDueAt } = secret;
   if (state === 'expired' && expiresAt) return `Expired ${date(expiresAt)}`;
   if (state === 'overdue' && rotationDueAt) return `Rotation was due ${date(rotationDueAt)}`;
@@ -31,7 +50,7 @@ export function describeHealth(secret: HealthMapSecret, now = Date.now()): strin
 }
 
 /** The same, for places where only colour would set "due soon" apart from "on schedule". */
-export function describeStatus(secret: HealthMapSecret): string {
+export function describeStatus(secret: HealthDates): string {
   return describeHealth(secret) + (secret.state === 'soon' ? ' (due soon)' : '');
 }
 
@@ -55,18 +74,28 @@ export function groupByVault(secrets: HealthMapSecret[]): HealthVault[] {
   return [...vaults.values()];
 }
 
+/** The vault with the most urgent secret first; otherwise the order stays. */
+export function byWorst(vaults: HealthVault[]): HealthVault[] {
+  const worst = (vault: HealthVault) =>
+    Math.min(...vault.secrets.map((s) => URGENCY.get(s.state) ?? 0));
+  return [...vaults].sort((a, b) => worst(a) - worst(b));
+}
+
+export const needsAttention = ({ state }: { state: HealthState }) =>
+  state === 'expired' || state === 'overdue' || state === 'soon';
+
 export function countByState(secrets: HealthMapSecret[]): Record<HealthState, number> {
   const counts = { expired: 0, overdue: 0, soon: 0, ok: 0, none: 0 };
   for (const { state } of secrets) counts[state] += 1;
   return counts;
 }
 
+type HasState = Pick<HealthMapSecret, 'state'>;
+export const compareUrgency = (a: HasState, b: HasState) =>
+  (URGENCY.get(a.state) ?? 0) - (URGENCY.get(b.state) ?? 0);
+
 export function byUrgency(secrets: HealthMapSecret[]): HealthMapSecret[] {
-  return [...secrets].sort(
-    (a, b) =>
-      (URGENCY.get(a.state) ?? 0) - (URGENCY.get(b.state) ?? 0) ||
-      a.keyName.localeCompare(b.keyName),
-  );
+  return [...secrets].sort((a, b) => compareUrgency(a, b) || a.keyName.localeCompare(b.keyName));
 }
 
 export const secretPath = (secret: HealthMapSecret) =>
