@@ -37,6 +37,12 @@ The web app is then on <http://localhost:5173> and the API on <http://localhost:
 - `make seed` creates demo users, vaults, environments and secrets through the API
 - `make dev` runs the API and the web app together
 
+### Demo without a server
+
+A build with `VITE_PUBLIC_SITE=true` serves the console under `/demo` on made-up data held in the
+browser tab: no login, no API, reset on reload. See
+[docs/operations.md](docs/operations.md#the-in-browser-demo).
+
 ## Screenshots
 
 | | |

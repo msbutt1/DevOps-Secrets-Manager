@@ -8,6 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **In-browser demo**: a public build serves the whole console under `/demo` on made-up data held
+  in the tab, with no login and no server, and the front page links to it
 - **The audit log is tamper-evident**: entries are numbered and chained with an HMAC whose key the
   master key wraps, and `keys verify-audit` reports the first entry that was changed, removed,
   inserted or cut off. Entries an older instance writes while this version is being deployed can

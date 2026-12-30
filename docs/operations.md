@@ -300,9 +300,21 @@ It turns two-factor login off, signs the person out everywhere, ends any login l
 `user.mfa_disabled` with `"by": "operator"` in their audit log. They can then log in with their
 password (reset it if in doubt) and set two-factor login up again.
 
+## The in-browser demo
+
+A build with `VITE_PUBLIC_SITE=true` also serves the console under `/demo`, and the front page
+links to it. It needs no setup, no account and no server: every request is answered in the
+browser from made-up data, nothing is sent to the API, and reloading resets it. Two-factor login
+there takes any password and any six digits. Other builds leave the demo out. `npm run
+test:e2e:demo` in `apps/web` tests it without a running stack.
+
+The demo's fake API is `apps/web/src/demo/fake.ts`. A new API client function needs an answer
+there too; the tests fail until it has one.
+
 ## A demo deployment
 
-If you put a public demo online, treat it as a throwaway:
+The demo above is enough to show the console. If you want a public demo with a real API behind
+it, treat it as a throwaway:
 
 - Seed it with `make seed` locally, or against a real deployment with `--database-url`:
 

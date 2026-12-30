@@ -15,7 +15,8 @@
     "format:check": "prettier --check .",
     "generate:api-types": "openapi-typescript ../../docs/openapi.yaml -o src/types/openapi.gen.ts && prettier --write src/types/openapi.gen.ts",
     "check:api-types": "node scripts/check-api-types.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:demo": "playwright test -c playwright.demo.config.ts"
   },
   "dependencies": {
     "@radix-ui/react-toast": "^1.3.8",

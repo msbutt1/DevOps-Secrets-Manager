@@ -13,31 +13,35 @@ const NotFound = () => {
   }, [location.pathname]);
 
   return (
-    <div className="min-h-screen bg-desktop flex flex-col items-center justify-center gap-4 p-4">
+    <div className="min-h-screen bg-desktop flex flex-col">
       <DemoBanner />
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <AlertTriangle size={14} strokeWidth={1.5} />
-            <h1 className="text-win-section">404: Page not found</h1>
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="p-4">
-          <div className="flex gap-4 items-start mb-4">
-            <AlertTriangle size={32} className="text-warning flex-shrink-0" strokeWidth={1.5} />
-            <div>
-              <p className="text-win-body">Check the address or return to the dashboard.</p>
-              <p className="text-win-small text-muted-foreground mt-2">Path: {location.pathname}</p>
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="win-border-raised bg-background w-full max-w-[400px]">
+          {/* Title Bar */}
+          <div className="win-title-bar">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={14} strokeWidth={1.5} />
+              <h1 className="text-win-section">404: Page not found</h1>
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-border">
-            <Link to="/" className="win-button">
-              Return to Dashboard
-            </Link>
+          {/* Content */}
+          <div className="p-4">
+            <div className="flex gap-4 items-start mb-4">
+              <AlertTriangle size={32} className="text-warning flex-shrink-0" strokeWidth={1.5} />
+              <div>
+                <p className="text-win-body">Check the address or return to the dashboard.</p>
+                <p className="text-win-small text-muted-foreground mt-2">
+                  Path: {location.pathname}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Link to="/" className="win-button">
+                Return to Dashboard
+              </Link>
+            </div>
           </div>
         </div>
       </div>
