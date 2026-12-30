@@ -5,8 +5,8 @@
 #   PGHOST=localhost PGPORT=5432 PGUSER=postgres PGPASSWORD=... scripts/test-backup-restore.sh
 #
 # Needs Go, curl, openssl and the PostgreSQL client tools matching the server. PGUSER must be
-# able to create databases and roles. It creates the databases ${DB_PREFIX}_src, _dst, _bad and
-# _own and the role ${DB_PREFIX}_owner, refuses to run if one exists, and drops only those.
+# able to create databases and roles. It creates the databases ${DB_PREFIX}_src, _dst, _bad,
+# _own and _twice and the role ${DB_PREFIX}_owner, refuses to run if one exists, and drops only those.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,7 +14,7 @@ export PGHOST="${PGHOST:-localhost}" PGPORT="${PGPORT:-5433}" PGUSER="${PGUSER:-
 export PGPASSWORD="${PGPASSWORD:-}"
 prefix="${DB_PREFIX:-test_ops}"
 port="${API_PORT:-18089}"
-src="${prefix}_src" dst="${prefix}_dst" bad="${prefix}_bad" own="${prefix}_own"
+src="${prefix}_src" dst="${prefix}_dst" bad="${prefix}_bad" own="${prefix}_own" twice="${prefix}_twice"
 owner="${prefix}_owner"
 
 work="$(mktemp -d)"
@@ -154,6 +154,25 @@ diff src.counts forced.counts || fail "--force did not leave exactly the backup"
 APP_DATABASE_NAME="$dst" bin/keys verify-data > /dev/null
 ok "--force replaces the database, including tables the dump does not have"
 
+sql "$dst" "CREATE SCHEMA reports; CREATE VIEW reports.people AS SELECT id FROM users"
+refuses env DB_NAME="$dst" "$root/scripts/restore.sh" --force "$dump"
+grep -q 'depends on the public schema' refused.log || fail "expected a refusal because of another schema"
+[ "$(sql "$dst" "SELECT to_regclass('reports.people') IS NOT NULL")" = "t" ] || fail "a view in another schema was lost"
+sql "$dst" "DROP SCHEMA reports CASCADE"
+ok "--force does not reach into other schemas"
+
+# Two at once: the slower one must find the database taken, not replace what the first restored
+new_db "$twice"
+DB_NAME="$twice" "$root/scripts/restore.sh" "$dump" > first.log 2>&1 & first=$!
+DB_NAME="$twice" "$root/scripts/restore.sh" "$dump" > second.log 2>&1 & second=$!
+wins=0
+wait "$first" && wins=$((wins + 1))
+wait "$second" && wins=$((wins + 1))
+[ "$wins" = "1" ] || { cat first.log second.log >&2; fail "$wins of two simultaneous restores succeeded"; }
+row_counts "$twice" > twice.counts
+diff src.counts twice.counts || fail "row counts differ after two simultaneous restores"
+ok "of two restores at once, one is refused"
+
 # The API's role is normally not a superuser: it must be able to restore and to overwrite
 as_owner=(env "PGUSER=$owner" "PGPASSWORD=$owner_password" "DB_NAME=$own")
 refuses env DB_NAME="$own" "$root/scripts/restore.sh" "$dump"
@@ -166,6 +185,13 @@ ok "a superuser is refused on a database another role owns"
 row_counts "$own" > owner.counts
 diff src.counts owner.counts || fail "row counts differ after restoring as the owner"
 ok "an ordinary owning role can restore, and overwrite with --force"
+
+DB_NAME="$src" "$root/scripts/backup.sh" > /dev/null & other=$!
+DB_NAME="$src" "$root/scripts/backup.sh" > /dev/null
+wait "$other"
+(cd "$BACKUP_DIR" && sha256sum -c ./*.sha256) > /dev/null || fail "backups made at the same time disagree with their checksums"
+[ "$(find "$BACKUP_DIR" -name '*.sql.gz' | wc -l | tr -d ' ')" = "3" ] || fail "a simultaneous backup was lost"
+ok "two backups at once are both kept"
 
 sleep 1
 KEEP=1 DB_NAME="$src" "$root/scripts/backup.sh"

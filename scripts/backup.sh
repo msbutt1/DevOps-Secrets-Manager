@@ -8,8 +8,9 @@
 # that container was set up with. Run it from the directory holding the Compose file, or set
 # COMPOSE_FILE.
 #
-# The dump holds ciphertext only: without MASTER_KEK it cannot be decrypted. Keep the key
-# somewhere else, or the backup and the key together are the whole system.
+# Secret values in the dump stay encrypted: without MASTER_KEK they cannot be read. Everything else
+# can be, names of people and secrets included, so protect the dump as well. Keep the key somewhere
+# else: the backup and the key together are the whole system.
 set -euo pipefail
 umask 077
 
@@ -46,20 +47,22 @@ fi
 
 mkdir -p "$OUT_DIR"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-file="$OUT_DIR/${DB_NAME}-${stamp}.sql.gz"
-trap 'rm -f "$file.tmp"' EXIT
+# mktemp makes the name unique, for two backups started in the same second
+partial="$(mktemp "$OUT_DIR/.partial-XXXXXXXX")"
+file="$OUT_DIR/${DB_NAME}-${stamp}-${partial##*-}.sql.gz"
+trap 'rm -f "$partial"' EXIT
 
-dump | gzip -9 > "$file.tmp"
-mv "$file.tmp" "$file"
-chmod 600 "$file"
+dump | gzip -9 > "$partial"
 
 # The same format sha256sum writes, so "sha256sum -c" works from the backup directory
 if command -v sha256sum >/dev/null; then
-  hash="$(sha256sum < "$file")"
+  hash="$(sha256sum < "$partial")"
 else
-  hash="$(shasum -a 256 < "$file")"
+  hash="$(shasum -a 256 < "$partial")"
 fi
 printf '%s  %s\n' "${hash%% *}" "${file##*/}" > "$file.sha256"
+# Last, so that a dump under its final name is always complete and has its checksum
+mv "$partial" "$file"
 echo "wrote $file ($(du -h "$file" | cut -f1)) and its checksum"
 
 # Keep the newest $KEEP dumps

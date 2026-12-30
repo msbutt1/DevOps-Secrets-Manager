@@ -78,7 +78,8 @@ wrong_role="$(run_psql -tAc "
 [ -z "$wrong_role" ] ||
   die "\"$DB_NAME\" belongs to \"$wrong_role\"; restore as that role (PGUSER), not as a superuser"
 
-objects="$(run_psql -tAc "
+# What the restore would replace: everything but the system's own objects and those of extensions
+objects_query="
   SELECT count(*) FROM (
     SELECT c.oid, c.relnamespace AS ns FROM pg_class c
     UNION ALL SELECT p.oid, p.pronamespace FROM pg_proc p
@@ -86,18 +87,48 @@ objects="$(run_psql -tAc "
   ) o
   JOIN pg_namespace n ON n.oid = o.ns
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e')" </dev/null)"
+    AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e')"
+# What CASCADE could take from other schemas: relations, columns, functions, types, constraints,
+# defaults, triggers and policies
+outside_query="
+  SELECT count(*) FROM (
+    SELECT relnamespace AS ns FROM pg_class
+    UNION ALL SELECT c.relnamespace FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE NOT a.attisdropped
+    UNION ALL SELECT pronamespace FROM pg_proc
+    UNION ALL SELECT typnamespace FROM pg_type
+    UNION ALL SELECT connamespace FROM pg_constraint
+    UNION ALL SELECT c.relnamespace FROM pg_attrdef d JOIN pg_class c ON c.oid = d.adrelid
+    UNION ALL SELECT c.relnamespace FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+    UNION ALL SELECT c.relnamespace FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+  ) o
+  JOIN pg_namespace n ON n.oid = o.ns
+  WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)'"
 
-: > "$work/restore.sql"
+objects="$(run_psql -tAc "$objects_query" </dev/null)"
+
+# Two restores into one database take turns, and the checks are made again inside the transaction:
+# what they found above may have changed by the time the lock is held
+printf '%s\n' 'SET client_min_messages = warning;' \
+  "SELECT pg_advisory_xact_lock(hashtext('devops-secrets-manager restore'));" > "$work/restore.sql"
 if [ "$objects" != "0" ]; then
   $force || die "\"$DB_NAME\" is not empty ($objects objects); nothing was changed. Use --force to OVERWRITE it"
   echo "OVERWRITING database \"$DB_NAME\": everything in its public schema is replaced"
   # Dropped rather than left to the dump's --clean, which would keep tables the dump predates
-  printf '%s\n' 'SET client_min_messages = warning;' \
-    'DROP SCHEMA IF EXISTS public CASCADE;' 'CREATE SCHEMA public;' \
-    'GRANT USAGE ON SCHEMA public TO PUBLIC;' >> "$work/restore.sql"
+  printf '%s\n' "SELECT set_config('restore.outside', ($outside_query)::text, true);" \
+    'DROP SCHEMA IF EXISTS public CASCADE;' \
+    "DO \$check\$ BEGIN
+       IF ($outside_query)::text <> current_setting('restore.outside') THEN
+         RAISE EXCEPTION 'something in another schema depends on the public schema and would be lost; remove it first';
+       END IF;
+     END \$check\$;" \
+    'CREATE SCHEMA public;' 'GRANT USAGE ON SCHEMA public TO PUBLIC;' >> "$work/restore.sql"
 else
   echo "Restoring into empty database \"$DB_NAME\""
+  printf '%s\n' "DO \$check\$ BEGIN
+    IF ($objects_query) <> 0 THEN
+      RAISE EXCEPTION 'the database is no longer empty: something else wrote to it';
+    END IF;
+  END \$check\$;" >> "$work/restore.sql"
 fi
 cat "$work/dump.sql" >> "$work/restore.sql"
 
