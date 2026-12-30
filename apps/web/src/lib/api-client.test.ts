@@ -60,6 +60,28 @@ describe('auth token handling', () => {
     expect(isAuthenticated()).toBe(false);
   });
 
+  it.each([429, 500, 503])('cannot tell whether there is a session on a %i', async (status) => {
+    fetchMock.mockResolvedValue(json(status, {}));
+    await expect(authApi.restoreSession()).rejects.toMatchObject({ status });
+  });
+
+  it('stays signed in when the server is restarting as the access token expires', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { access_token: 'old', expires_in: 900 }));
+    await authApi.login({ email: 'a@example.test', password: 'pw' });
+
+    fetchMock.mockResolvedValueOnce(json(401, {})).mockResolvedValueOnce(json(503, {}));
+    await expect(statsApi.get()).rejects.toThrow('busy or restarting');
+    expect(isAuthenticated()).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(json(401, {})).mockRejectedValueOnce(new TypeError('offline'));
+    await expect(statsApi.get()).rejects.toThrow('offline');
+    expect(isAuthenticated()).toBe(true);
+
+    fetchMock.mockResolvedValue(json(401, {}));
+    await expect(statsApi.get()).rejects.toThrow('Session expired');
+    expect(isAuthenticated()).toBe(false);
+  });
+
   it('refreshes once and retries when the access token has expired', async () => {
     fetchMock.mockResolvedValueOnce(json(200, { access_token: 'old', expires_in: 900 }));
     await authApi.login({ email: 'a@example.test', password: 'pw' });

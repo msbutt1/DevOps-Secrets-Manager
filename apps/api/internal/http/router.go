@@ -68,7 +68,8 @@ func NewRouter(authHandlers *AuthHandlers, vaultHandlers *VaultHandlers, environ
 			rl.limit("login-ip", 20, time.Minute, byIP),
 			rl.limit("login-account", 10, 5*time.Minute, byLoginEmail),
 		).Post("/login", authHandlers.HandleLogin)
-		r.With(rl.limit("refresh", 30, time.Minute, byIP)).Post("/refresh", authHandlers.HandleRefresh)
+		// Every page load refreshes, and a whole office can share an address
+		r.With(rl.limit("refresh", 120, time.Minute, byIP)).Post("/refresh", authHandlers.HandleRefresh)
 		r.Post("/logout", authHandlers.HandleLogout)
 		// Protected routes - require authentication
 		r.With(authmiddleware.AuthMiddleware(jwtSecret)).Get("/me", authHandlers.HandleMe)
