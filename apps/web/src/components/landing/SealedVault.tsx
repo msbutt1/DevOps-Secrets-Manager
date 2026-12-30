@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { Lock, LockOpen } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Seal } from '@/components/Seal';
 
 const LAYERS = ['server', 'vault', 'value'] as const;
 type Layer = (typeof LAYERS)[number];
@@ -9,6 +9,8 @@ interface Scenario {
   id: string;
   label: string;
   open: Layer[];
+  /** Goes past the outer seals through an opening made for it, without opening them */
+  passes?: boolean;
   gets: string;
   safe: string;
 }
@@ -26,6 +28,7 @@ const SCENARIOS: Scenario[] = [
     id: 'token',
     label: 'Leaked CI token',
     open: ['value'],
+    passes: true,
     gets: 'Every value in the one environment the token was made for, until it expires or you revoke it. Each read is logged.',
     safe: 'Every other environment and vault. The token cannot change anything or read the keys.',
   },
@@ -39,42 +42,27 @@ const SCENARIOS: Scenario[] = [
 ];
 
 const ROWS = [
-  { name: 'DATABASE_URL', plain: 'postgres://app:demo@db', sealed: '9f3c a1e8 07bd 5c42 e6' },
-  { name: 'STRIPE_KEY', plain: 'sk_test_example_only', sealed: '4be0 7d19 c3f2 88a6 1b' },
-  { name: 'SMTP_PASSWORD', plain: 'not-a-real-password', sealed: 'd27a 03cc 5e91 b4f8 6d' },
+  { name: 'DATABASE_URL', plain: 'postgres://demo@db', sealed: '9f3c a1e8 07bd 5c' },
+  { name: 'STRIPE_KEY', plain: 'example-only', sealed: '4be0 7d19 c3f2 88' },
+  { name: 'SMTP_PASSWORD', plain: 'not-a-real-one', sealed: 'd27a 03cc 5e91 b4' },
 ];
-
-const SealWindow = ({
-  title,
-  open,
-  children,
-}: {
-  title: string;
-  open: boolean;
-  children: ReactNode;
-}) => (
-  <div className="seal win-border-raised" data-open={open}>
-    <div className="seal-title">
-      {open ? <LockOpen size={14} strokeWidth={2} /> : <Lock size={14} strokeWidth={2} />}
-      <span>{title}</span>
-      {open ? <LockOpen size={14} strokeWidth={2} /> : <Lock size={14} strokeWidth={2} />}
-    </div>
-    <div className="seal-body">{children}</div>
-  </div>
-);
 
 /**
  * The encryption design as windows inside windows: a value sealed by its vault's key, sealed by
  * the server's master key. Picking a break-in shows which seals hold.
  */
 export const SealedVault = () => {
-  const [selected, setSelected] = useState(SCENARIOS[0]);
+  // In the address, so that one answer can be linked to
+  const [params, setParams] = useSearchParams();
+  const [selected, setSelected] = useState(
+    () => SCENARIOS.find(({ id }) => id === params.get('breakin')) ?? SCENARIOS[0],
+  );
   const isOpen = (layer: Layer) => selected.open.includes(layer);
 
   return (
     <div className="mx-auto w-full max-w-[720px]">
       <fieldset>
-        <legend className="mx-auto mb-3 text-center text-[16px] text-white">
+        <legend className="mx-auto mb-2 text-center text-[16px] text-white">
           Pick what goes wrong, and see which seals hold.
         </legend>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -85,7 +73,10 @@ export const SealedVault = () => {
                 name="scenario"
                 value={scenario.id}
                 checked={scenario.id === selected.id}
-                onChange={() => setSelected(scenario)}
+                onChange={() => {
+                  setSelected(scenario);
+                  setParams({ breakin: scenario.id }, { replace: true, preventScrollReset: true });
+                }}
                 className="sr-only"
               />
               {scenario.label}
@@ -95,14 +86,14 @@ export const SealedVault = () => {
       </fieldset>
 
       {/* The two answers below say in words what this drawing shows */}
-      <div aria-hidden="true" className="mt-3">
-        <SealWindow title="Master key, held by your server" open={isOpen('server')}>
-          <SealWindow title="Vault key, one per vault" open={isOpen('vault')}>
-            <SealWindow title="Values in payments / production" open={isOpen('value')}>
+      <div aria-hidden="true" className="mt-2" data-passes={selected.passes}>
+        <Seal title="Master key, held by your server" open={isOpen('server')} depth={0}>
+          <Seal title="Vault key, one per vault" open={isOpen('vault')} depth={1}>
+            <Seal title="Values in payments / production" open={isOpen('value')} depth={2}>
               <div className="seal-values win-border-sunken bg-input font-mono text-[13px]">
                 {ROWS.map((row) => (
                   <div key={row.name} className="seal-row">
-                    <span className="truncate">{row.name}</span>
+                    <span>{row.name}</span>
                     <span className="seal-value">
                       <span className="seal-cipher">{row.sealed}</span>
                       <span className="seal-plain">{row.plain}</span>
@@ -110,12 +101,12 @@ export const SealedVault = () => {
                   </div>
                 ))}
               </div>
-            </SealWindow>
-          </SealWindow>
-        </SealWindow>
+            </Seal>
+          </Seal>
+        </Seal>
       </div>
 
-      <div aria-live="polite" className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div aria-live="polite" className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div className="win-border-raised bg-background p-4">
           <h3 className="font-bold text-[15px] mb-1">They get</h3>
           <p>{selected.gets}</p>
