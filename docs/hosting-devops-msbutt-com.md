@@ -251,8 +251,8 @@ no card needs to be on file for any of it.
 
 Take a backup first ([Upgrading](operations.md#upgrading)); on Neon, a branch of the database is
 enough. Then either press **Manual Deploy → Deploy latest commit** in Render, or let a `v*` tag do
-it. The [deploy workflow](../.github/workflows/deploy.yml) skips the deployment until these are set
-in the GitHub repository, under Settings → Secrets and variables → Actions:
+it. The [deploy workflow](../.github/workflows/deploy.yml) skips the deployment until `API_HOST` is set, so set that last. It needs all of these,
+in the GitHub repository under Settings → Secrets and variables → Actions:
 
 | Kind | Name | Value |
 |---|---|---|
