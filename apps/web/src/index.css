@@ -840,12 +840,8 @@
 
 /* On a phone a secret takes two lines: what it is, then what can be done with it */
 @media (max-width: 767px) {
-  .secrets-table thead {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
+  .secrets-table th:nth-child(n + 3) {
+    display: none;
   }
 
   .secrets-table tr {

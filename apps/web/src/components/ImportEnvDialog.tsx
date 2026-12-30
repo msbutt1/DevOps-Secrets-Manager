@@ -6,7 +6,7 @@ import { Upload, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/win95';
 import { secretsApi } from '@/lib/api-client';
 import { parseDotenv, type Pair } from '@/lib/dotenv';
-import { secretKeys } from '@/hooks/use-secrets';
+import { refreshSecrets } from '@/hooks/use-secrets';
 import type { ImportResult } from '@/types/api';
 
 interface ImportEnvDialogProps {
@@ -65,7 +65,7 @@ export const ImportEnvDialog = ({ envId, environmentName, onClose }: ImportEnvDi
     setError(null);
     try {
       setDone(await request(false, pairs));
-      queryClient.invalidateQueries({ queryKey: secretKeys.all });
+      refreshSecrets(queryClient);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {

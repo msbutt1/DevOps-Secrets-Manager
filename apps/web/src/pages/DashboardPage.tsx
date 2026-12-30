@@ -62,6 +62,9 @@ const ALERT_STATES: Partial<Record<DashboardAlertType, HealthState>> = {
   rotation_overdue: 'overdue',
 };
 
+/** Most urgent first; people are not in it */
+const ALERT_ORDER: DashboardAlertType[] = ['secret_expired', 'rotation_overdue', 'secret_expiring'];
+
 const fromAlert = (alert: DashboardAlert): AttentionItem => {
   const state = ALERT_STATES[alert.type];
   const query = new URLSearchParams({ env: alert.environmentName ?? '', q: alert.targetName });
@@ -135,7 +138,11 @@ export const DashboardPage = () => {
     isFetching: refetchingStats,
   } = useDashboardStats(orgId);
   const { data: health, isError: healthError } = useHealth();
-  const { data: alerts = [], isError: alertsError } = useDashboardAlerts(orgId);
+  const {
+    data: alerts = [],
+    isError: alertsError,
+    isSuccess: alertsLoaded,
+  } = useDashboardAlerts(orgId);
   const { data: healthMap, isError: healthMapFailed } = useHealthMap(orgId);
   const createVaultMutation = useCreateVault();
   const apiHealthy = !healthError && health?.status === 'ok';
@@ -156,25 +163,37 @@ export const DashboardPage = () => {
   const displayVaults = vaults.slice(0, 5);
 
   // One definition of "needs attention": the map's. The alerts look further ahead, so they only
-  // add what the map cannot know, or stand in for it when the API is older than this page
-  const attention: AttentionItem[] = healthMap
-    ? [
-        ...byUrgency(healthMap.secrets.filter(needsAttention)).map((secret) => ({
-          id: secret.secretId,
-          to: secretPath(secret),
-          title: secret.keyName,
-          where: `${secret.vaultName} / ${secret.environmentName}`,
-          status: describeHealth(secret),
-          state: secret.state,
-        })),
-        ...alerts.filter((alert) => alert.type === 'member_inactive').map(fromAlert),
-      ]
-    : alerts.map(fromAlert);
-  const attentionCount = healthMap
-    ? healthMap.secrets.filter(needsAttention).length
-    : stats
-      ? stats.secretsExpired + stats.secretsExpiringSoon + stats.secretsRotationOverdue
-      : 0;
+  // add what the map cannot know: people, secrets past the length the API cuts it to, or
+  // everything when the API is older than this page
+  const mapComplete = !!healthMap && healthMap.secrets.length >= healthMap.total;
+  const mapped = new Set(healthMap?.secrets.map((secret) => secret.secretId));
+  const secretAlerts = new Map<string, DashboardAlert>();
+  if (!mapComplete) {
+    for (const alert of alerts) {
+      if (!ALERT_ORDER.includes(alert.type) || mapped.has(alert.targetId)) continue;
+      const known = secretAlerts.get(alert.targetId);
+      // One secret can be both expired and overdue; it is still one thing to do
+      if (!known || ALERT_ORDER.indexOf(alert.type) < ALERT_ORDER.indexOf(known.type)) {
+        secretAlerts.set(alert.targetId, alert);
+      }
+    }
+  }
+  const attention: AttentionItem[] = [
+    ...[...secretAlerts.values()]
+      .sort((a, b) => ALERT_ORDER.indexOf(a.type) - ALERT_ORDER.indexOf(b.type))
+      .map(fromAlert),
+    ...byUrgency((healthMap?.secrets ?? []).filter(needsAttention)).map((secret) => ({
+      id: secret.secretId,
+      to: secretPath(secret),
+      title: secret.keyName,
+      where: `${secret.vaultName} / ${secret.environmentName}`,
+      status: describeHealth(secret),
+      state: secret.state,
+    })),
+    ...alerts.filter((alert) => alert.type === 'member_inactive').map(fromAlert),
+  ];
+  // A partial answer must not read as a clean bill of health
+  const attentionKnown = mapComplete || alertsLoaded;
 
   // Loading state
   if (vaultsLoading || auditLoading || statsLoading) {
@@ -210,10 +229,12 @@ export const DashboardPage = () => {
         count(stats.secrets, 'secret'),
         count(stats.vaults, 'vault'),
         count(stats.environments, 'environment'),
-        <span key="attention" className={attentionCount > 0 ? 'font-semibold text-warning' : ''}>
-          {attentionCount === 0
-            ? 'Nothing needs attention'
-            : `${attentionCount} ${attentionCount === 1 ? 'needs' : 'need'} attention`}
+        <span key="attention" className={attention.length > 0 ? 'font-semibold text-warning' : ''}>
+          {attention.length === 0
+            ? attentionKnown
+              ? 'Nothing needs attention'
+              : 'Attention unknown'
+            : `${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`}
         </span>,
         <span key="people" title={`Logged in within ${stats.activeWindowDays} days`}>
           {stats.activeUsers} of {count(stats.users, 'person', 'people')} active
@@ -333,7 +354,7 @@ export const DashboardPage = () => {
               ))}
               {attention.length > MAX_ATTENTION && (
                 <p className="px-2 py-1 text-center text-muted-foreground">
-                  The {MAX_ATTENTION} most urgent of {attention.length}. The map shows them all.
+                  The {MAX_ATTENTION} most urgent of {attention.length}.
                 </p>
               )}
               {alertsError && (

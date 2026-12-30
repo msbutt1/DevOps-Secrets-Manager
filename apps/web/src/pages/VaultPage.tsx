@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
@@ -159,7 +159,13 @@ const VaultView = ({ id }: { id: string }) => {
   }, [vault, vaultError, id]);
 
   // Fetch environments for this vault
-  const { data: environments = [], isLoading: envsLoading } = useEnvironments(id || '');
+  const {
+    data: environments = [],
+    isLoading: envsLoading,
+    error: envsError,
+    refetch: refetchEnvs,
+    isFetching: refetchingEnvs,
+  } = useEnvironments(id || '');
 
   // Follow ?env= and ?q= from a search result, then drop them from the address bar
   useEffect(() => {
@@ -181,11 +187,18 @@ const VaultView = ({ id }: { id: string }) => {
   // Get current environment ID from activeEnv state
   const currentEnvId = environments.find((e) => e.name === activeEnv)?.id;
 
-  // A selection belongs to one environment
-  useEffect(() => setSelectedSecrets(new Set()), [currentEnvId]);
+  // A selection belongs to the rows it was made in
+  useEffect(() => setSelectedSecrets(new Set()), [currentEnvId, filter]);
 
   // Fetch secrets for the current environment
-  const { data: allSecrets = [], isLoading: secretsLoading } = useSecrets(currentEnvId || '');
+  const {
+    data: secretList,
+    isLoading: secretsLoading,
+    error: secretsError,
+    refetch: refetchSecrets,
+    isFetching: refetchingSecrets,
+  } = useSecrets(currentEnvId || '');
+  const allSecrets = useMemo(() => secretList ?? [], [secretList]);
 
   const { canCreate, canEdit, canReveal } = usePermission(vault?.userRole || 'viewer');
 
@@ -209,10 +222,18 @@ const VaultView = ({ id }: { id: string }) => {
     .map((secret) => ({ ...secret, health: healthOf(secret) }))
     .sort((a, b) => compareUrgency(a.health, b.health) || a.keyName.localeCompare(b.keyName));
 
+  // Never act on a row that is not on screen
+  const selected = secrets.filter((s) => selectedSecrets.has(s.id));
+  const allSelected = secrets.length > 0 && selected.length === secrets.length;
+
   // The same answer the dashboard shows; null when the API is older than this page
   const { data: healthMap } = useHealthMap(vault?.organizationId);
   const vaultHealth = healthMap?.secrets.filter((s) => s.vaultId === id) ?? [];
   const secretTotal = environments.reduce((sum, env) => sum + (env.secretCount || 0), 0);
+  // The API cuts a very large map short, and a key it left out must not be drawn as missing
+  const mapCoversVault =
+    !!healthMap &&
+    (healthMap.secrets.length >= healthMap.total || vaultHealth.length >= secretTotal);
 
   const existingEnvs = environments.map((e) => e.name);
 
@@ -274,8 +295,8 @@ const VaultView = ({ id }: { id: string }) => {
     [deleteSecretMutation, showFailure],
   );
 
-  const handleBulkDelete = useCallback(async () => {
-    const ids = Array.from(selectedSecrets);
+  const handleBulkDelete = async () => {
+    const ids = selected.map((s) => s.id);
     const failures: string[] = [];
     for (const id of ids) {
       try {
@@ -298,7 +319,7 @@ const VaultView = ({ id }: { id: string }) => {
         description: 'The deletions are recorded in the audit log.',
       });
     }
-  }, [selectedSecrets, deleteSecretMutation, allSecrets, toast]);
+  };
 
   const handleDeleteEnvironment = useCallback(async () => {
     if (!currentEnvId) return;
@@ -363,7 +384,7 @@ const VaultView = ({ id }: { id: string }) => {
   };
 
   const toggleAllSecrets = () => {
-    if (selectedSecrets.size === secrets.length) {
+    if (allSelected) {
       setSelectedSecrets(new Set());
     } else {
       setSelectedSecrets(new Set(secrets.map((s) => s.id)));
@@ -387,14 +408,17 @@ const VaultView = ({ id }: { id: string }) => {
   }
 
   // Error state
-  if (vaultError || !vault) {
+  if (vaultError || !vault || (envsError && environments.length === 0)) {
     return (
       <AppLayout title="Vault" icon={Database} description={back}>
         <ErrorMessage
-          error={vaultError || new Error('Vault not found')}
+          error={vaultError || envsError || new Error('Vault not found')}
           action="load this vault"
-          onRetry={() => refetchVault()}
-          isRetrying={refetchingVault}
+          onRetry={() => {
+            refetchVault();
+            refetchEnvs();
+          }}
+          isRetrying={refetchingVault || refetchingEnvs}
         />
       </AppLayout>
     );
@@ -469,7 +493,7 @@ const VaultView = ({ id }: { id: string }) => {
       }
     >
       <div className="space-y-win-sm">
-        {vaultHealth.length > 0 && (
+        {vaultHealth.length > 0 && mapCoversVault && (
           <VaultDisk
             environments={environments}
             secrets={vaultHealth}
@@ -570,10 +594,10 @@ const VaultView = ({ id }: { id: string }) => {
                     className="col-span-2 sm:w-[200px]"
                   />
 
-                  {selectedSecrets.size > 0 && (
+                  {selected.length > 0 && (
                     <div className="col-span-2 flex items-center gap-2 sm:ml-2">
                       <span className="text-win-small text-muted-foreground">
-                        {selectedSecrets.size} selected
+                        {selected.length} selected
                       </span>
                       <PermissionGate permission="canWrite" userRole={vault?.userRole || 'viewer'}>
                         <Button
@@ -618,7 +642,7 @@ const VaultView = ({ id }: { id: string }) => {
                     <Button
                       className="!min-w-0 shrink-0 flex items-center justify-center gap-1"
                       onClick={handleExport}
-                      disabled={!currentEnvId || exporting || secrets.length === 0}
+                      disabled={!currentEnvId || exporting || allSecrets.length === 0}
                       title="Download every value in this environment as a .env file (audited)"
                     >
                       <Download size={12} strokeWidth={1.5} />
@@ -657,6 +681,15 @@ const VaultView = ({ id }: { id: string }) => {
                   <div className="m-2">
                     <LoadingState type="table" rows={3} columns={6} />
                   </div>
+                ) : !secretList ? (
+                  <div className="m-2">
+                    <ErrorMessage
+                      error={secretsError}
+                      action={`load the secrets in ${activeEnv}`}
+                      onRetry={() => refetchSecrets()}
+                      isRetrying={refetchingSecrets}
+                    />
+                  </div>
                 ) : allSecrets.length > 0 && secrets.length === 0 ? (
                   <div className="m-2 win-border-sunken bg-input px-2 py-6 text-center">
                     <p className="mb-2">
@@ -680,7 +713,7 @@ const VaultView = ({ id }: { id: string }) => {
                           <th className="w-[30px] px-2 py-1">
                             <input
                               type="checkbox"
-                              checked={selectedSecrets.size === secrets.length}
+                              checked={allSelected}
                               onChange={toggleAllSecrets}
                               className="win-checkbox"
                               aria-label="Select all secrets in this environment"
@@ -834,14 +867,19 @@ const VaultView = ({ id }: { id: string }) => {
 
                 <div className="flex min-h-[34px] items-center justify-between gap-2 border-t border-border px-2 py-1">
                   <span role="status">
-                    {filter
-                      ? `${secrets.length} of ${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`
-                      : `${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`}
+                    {!secretList
+                      ? secretsLoading
+                        ? 'Loading secrets...'
+                        : `Secrets in ${activeEnv} could not be loaded`
+                      : filter
+                        ? `${secrets.length} of ${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`
+                        : `${allSecrets.length} ${allSecrets.length === 1 ? 'secret' : 'secrets'} in ${activeEnv}`}
                   </span>
                   <PermissionGate permission="canWrite" userRole={vault.userRole}>
                     <Button
                       onClick={() => setDeleteEnvConfirm(true)}
-                      disabled={!currentEnvId}
+                      // Its confirmation says how many secrets go with it, so that must be known
+                      disabled={!secretList}
                       className="!min-w-0 flex shrink-0 items-center gap-1 text-warning"
                       title={`Delete the ${activeEnv} environment and its secrets`}
                     >
@@ -932,10 +970,10 @@ const VaultView = ({ id }: { id: string }) => {
       <ConfirmDialog
         isOpen={bulkDeleteConfirm}
         title="Delete Secrets"
-        message={`Deleting ${selectedSecrets.size} secret${selectedSecrets.size === 1 ? '' : 's'} from ${activeEnv} cannot be undone. Every deletion is recorded in the audit log.`}
+        message={`Deleting ${selected.length} secret${selected.length === 1 ? '' : 's'} from ${activeEnv} cannot be undone. Every deletion is recorded in the audit log.`}
         type="error"
         confirmLabel="Delete"
-        confirmText={`delete ${selectedSecrets.size}`}
+        confirmText={`delete ${selected.length}`}
         confirmTextLabel="phrase"
         onConfirm={handleBulkDelete}
         onCancel={() => setBulkDeleteConfirm(false)}
@@ -1014,9 +1052,11 @@ const VaultView = ({ id }: { id: string }) => {
           );
         }}
       />
-      {vault && currentEnvId && (
+      {/* Mounted per environment, so a token that arrives late has nowhere to appear */}
+      {showTokens && currentEnvId && (
         <ServiceTokensDialog
-          isOpen={showTokens}
+          key={currentEnvId}
+          isOpen
           vaultName={vault.name}
           environmentId={currentEnvId}
           environmentName={activeEnv}

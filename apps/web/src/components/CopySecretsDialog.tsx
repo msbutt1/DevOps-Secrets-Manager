@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Copy, AlertTriangle } from 'lucide-react';
 import { Button, Select } from '@/components/win95';
 import { secretsApi } from '@/lib/api-client';
-import { secretKeys, useSecrets } from '@/hooks/use-secrets';
+import { refreshSecrets, useSecrets } from '@/hooks/use-secrets';
 import type { Environment, ImportResult } from '@/types/api';
 
 interface CopySecretsDialogProps {
@@ -48,7 +48,7 @@ export const CopySecretsDialog = ({
         setPreview(result);
       } else {
         setDone(result);
-        queryClient.invalidateQueries({ queryKey: secretKeys.all });
+        refreshSecrets(queryClient);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Copy failed');

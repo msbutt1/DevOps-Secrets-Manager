@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { healthApi, statsApi } from '@/lib/api-client';
 
 export const dashboardKeys = {
+  all: ['dashboard'] as const,
   stats: (orgId?: string) => ['dashboard', 'stats', { orgId }] as const,
   health: ['dashboard', 'health'] as const,
   alerts: (orgId?: string) => ['dashboard', 'alerts', { orgId }] as const,

@@ -1,8 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { environmentsApi, secretsApi, vaultsApi } from '@/lib/api-client';
+import {
+  environmentsApi,
+  secretsApi,
+  serviceTokensApi,
+  statsApi,
+  vaultsApi,
+} from '@/lib/api-client';
 import { Toaster } from '@/components/ui/toaster';
 import { VaultPage } from './VaultPage';
 
@@ -166,6 +172,101 @@ describe('VaultPage', () => {
     expect(screen.getByText('0 of 2 secrets in development')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
     expect(screen.getByText('ALPHA')).toBeInTheDocument();
+  });
+
+  it('never deletes a selected secret that the filter has hidden', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select ALPHA' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    fireEvent.change(filter(), { target: { value: 'BRAVO' } });
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
+    const all = screen.getByRole('checkbox', { name: 'Select all secrets in this environment' });
+    expect(all).not.toBeChecked();
+
+    const remove = vi.spyOn(secretsApi, 'delete').mockResolvedValue(undefined as never);
+    fireEvent.click(all);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.change(screen.getByRole('dialog').querySelector('input')!, {
+      target: { value: 'delete 1' },
+    });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    expect(remove).toHaveBeenCalledWith('BRAVO');
+  });
+
+  it('does not call an environment empty, or delete it, when its secrets did not load', async () => {
+    vi.mocked(secretsApi.list).mockRejectedValue(new Error('Down'));
+    show();
+    expect(await screen.findByText('Could not load the secrets in development')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Add First Secret' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Delete Environment/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Export/ })).toBeDisabled();
+  });
+
+  it('never offers a token for one environment in the dialog of another', async () => {
+    let finish!: (token: never) => void;
+    vi.spyOn(serviceTokensApi, 'list').mockResolvedValue([]);
+    vi.spyOn(serviceTokensApi, 'create').mockReturnValue(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    show();
+    await screen.findByText('ALPHA');
+    fireEvent.click(screen.getByRole('button', { name: /Service Tokens/ }));
+    fireEvent.change(screen.getByPlaceholderText('e.g., github-actions-deploy'), {
+      target: { value: 'deploy' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Token' }));
+    await waitFor(() => expect(serviceTokensApi.create).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: /^production/ }));
+    await screen.findByText('CHARLIE');
+    fireEvent.click(screen.getByRole('button', { name: /Service Tokens/ }));
+    await act(async () => finish({ id: 't1', name: 'deploy', token: 'development-only' } as never));
+    expect(screen.getByRole('dialog', { name: /production/ })).toBeInTheDocument();
+    expect(screen.queryByText('development-only')).not.toBeInTheDocument();
+  });
+
+  describe('keys by environment', () => {
+    const alpha = {
+      secretId: 'ALPHA',
+      keyName: 'ALPHA',
+      vaultId: 'a',
+      environmentId: 'a-development',
+      environmentName: 'development',
+      state: 'none',
+    };
+    const grid = () => screen.queryByRole('heading', { name: 'Keys by environment' });
+
+    it('offers no gaps when the map was cut short inside this vault', async () => {
+      vi.mocked(environmentsApi.list).mockResolvedValue([
+        { id: 'a-development', name: 'development', secretCount: 2 },
+        { id: 'a-production', name: 'production', secretCount: 1 },
+      ] as never);
+      const get = vi
+        .spyOn(statsApi, 'healthMap')
+        .mockResolvedValue({ total: 6000, secrets: [alpha] } as never);
+      show();
+      await screen.findByText('BRAVO');
+      await waitFor(() => expect(get).toHaveBeenCalled());
+      expect(grid()).not.toBeInTheDocument();
+    });
+
+    it('asks for the map again after a gap is filled', async () => {
+      const get = vi
+        .spyOn(statsApi, 'healthMap')
+        .mockResolvedValue({ total: 1, secrets: [alpha] } as never);
+      vi.spyOn(secretsApi, 'create').mockResolvedValue({} as never);
+      show();
+      fireEvent.click(await screen.findByRole('button', { name: /ALPHA is not in production/ }));
+      fireEvent.change(screen.getByPlaceholderText('Enter secret value...'), {
+        target: { value: 'example' },
+      });
+      const before = get.mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Create Secret' }));
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(before));
+      expect(secretsApi.create).toHaveBeenCalledWith('a-production', expect.anything());
+    });
   });
 
   it('says so when the environment cannot be exported', async () => {

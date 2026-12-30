@@ -50,11 +50,18 @@ test.beforeAll(async ({ browser }) => {
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await openVault(page, vaultName);
-  await addFirstEnvironment('development');
-  // The secret goes in the second environment, so that following a link has to select it
+  await addFirstEnvironment('production');
+  // A vault opens on its newest environment, so the secret goes in the older one: following a link
+  // has to select it
   await page.getByRole('button', { name: 'Add environment' }).click();
-  await page.locator('#environment-name').fill('production');
+  await page.locator('#environment-name').fill('development');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /^development/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /^development/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await page.getByRole('tab', { name: /^production/ }).click();
   await page
     .getByRole('button', { name: /Add Secret/ })

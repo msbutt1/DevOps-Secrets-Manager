@@ -162,6 +162,25 @@ it('exports all filtered events in sequential batches and reports progress', asy
   expect(csv).toContain('"KEY_120"');
 });
 
+it('stops an export at the moment it was asked for, even when the filter ends today', async () => {
+  trackDownload();
+  const list = vi.mocked(auditApi.list);
+  show();
+  await eventButton('KEY_1');
+  const today = new Date();
+  const day = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join('-');
+  fireEvent.change(screen.getByLabelText('To:'), { target: { value: day } });
+  await eventButton('KEY_1');
+  list.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  const ends = list.mock.calls.map(([filters]) => filters?.endDate ?? '');
+  expect(new Set(ends).size).toBe(1);
+  expect(Date.parse(ends[0])).toBeLessThanOrEqual(Date.now());
+});
+
 it('reports a failed batch and does not download a partial CSV', async () => {
   const download = trackDownload();
   vi.mocked(auditApi.list).mockImplementation(async (filters) => {

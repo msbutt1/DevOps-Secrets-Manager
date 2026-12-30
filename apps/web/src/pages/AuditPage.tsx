@@ -254,7 +254,8 @@ export const AuditPage = () => {
     // The API caps pages at 200. Fetch 50 at a time to show export progress.
     const exportLimit = 50;
     // Events keep arriving, so the export stops at the moment it was asked for
-    const endDate = apiFilters.endDate ?? new Date().toISOString();
+    const now = new Date().toISOString();
+    const endDate = apiFilters.endDate && apiFilters.endDate < now ? apiFilters.endDate : now;
     try {
       let page = 1;
       let expectedTotal: number;

@@ -71,11 +71,14 @@ const map = {
   ],
 } as HealthMap;
 
-function show(healthMap: HealthMap | null) {
+function show(healthMap: HealthMap | null, alerts: DashboardAlert[] | Error = [alert]) {
   vi.spyOn(vaultsApi, 'list').mockResolvedValue([]);
   vi.spyOn(auditApi, 'list').mockResolvedValue({ data: [], total: 0 } as never);
   vi.spyOn(healthApi, 'check').mockResolvedValue({ status: 'ok', uptimeSeconds: 1 } as never);
-  vi.spyOn(statsApi, 'alerts').mockResolvedValue([alert]);
+  vi.spyOn(statsApi, 'alerts').mockImplementation(async () => {
+    if (alerts instanceof Error) throw alerts;
+    return alerts;
+  });
   vi.spyOn(statsApi, 'healthMap').mockResolvedValue(healthMap);
   render(
     <QueryClientProvider
@@ -114,7 +117,36 @@ describe('DashboardPage', () => {
       'href',
       '/vaults/v1?env=production&q=OLD_KEY',
     );
-    expect(screen.getByTestId('status')).toHaveTextContent('5 need attention');
+    // The totals look 30 days ahead, so they would claim more than the list shows
+    expect(screen.getByTestId('status')).toHaveTextContent('1 needs attention');
+  });
+
+  it('counts a secret that is both expired and overdue once, as expired', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show(null, [{ ...alert, type: 'rotation_overdue' }, alert]);
+    const panel = await attention();
+    await panel.findByRole('link', { name: /OLD_KEY/ });
+    expect(panel.getAllByRole('link')).toHaveLength(1);
+    expect(panel.getByRole('link').querySelector('[data-state="expired"]')).not.toBeNull();
+    expect(screen.getByTestId('status')).toHaveTextContent('1 needs attention');
+  });
+
+  it('adds what a shortened map left out, without repeating what it has', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show({ ...map, total: 6000 }, [alert, { ...alert, targetId: 's9', targetName: 'LATE_KEY' }]);
+    const panel = await attention();
+    expect(await panel.findByRole('link', { name: /LATE_KEY/ })).toBeInTheDocument();
+    expect(panel.getAllByRole('link')).toHaveLength(2);
+    expect(screen.getByTestId('status')).toHaveTextContent('2 need attention');
+  });
+
+  it('does not claim that all is well when a shortened map is all it has', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show({ total: 6000, secrets: [map.secrets[1]] } as HealthMap, new Error('Down'));
+    await attention();
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('Attention unknown'),
+    );
   });
 
   it('asks for the totals again when they failed', async () => {
