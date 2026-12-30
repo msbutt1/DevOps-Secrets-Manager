@@ -32,8 +32,18 @@ func chained(t *testing.T) (*pgxpool.Pool, audit.Repository, uuid.UUID) {
 	return pool, repo, user
 }
 
-func accept(pool *pgxpool.Pool, confirm int) ([]audit.GapEntry, error) {
-	return audit.AcceptGap(context.Background(), pool, keyring, confirm)
+func list(pool *pgxpool.Pool) ([]audit.GapEntry, string, error) {
+	return audit.AcceptGap(context.Background(), pool, keyring, "")
+}
+
+// accept lists the entries and confirms the ones it was shown.
+func accept(pool *pgxpool.Pool) ([]audit.GapEntry, error) {
+	_, code, err := list(pool)
+	if err != nil || code == "" {
+		return nil, err
+	}
+	entries, _, err := audit.AcceptGap(context.Background(), pool, keyring, code)
+	return entries, err
 }
 
 // state summarises everything accepting could change.
@@ -51,7 +61,7 @@ func state(t *testing.T, pool *pgxpool.Pool) string {
 func TestAcceptAuditGap(t *testing.T) {
 	pool, repo, user := chained(t)
 	defer audit.SetVerifyBatchSize(2)()
-	if entries, err := accept(pool, 0); err != nil || len(entries) != 0 {
+	if entries, _, err := list(pool); err != nil || len(entries) != 0 {
 		t.Fatalf("clean log: %v %v", entries, err)
 	}
 	noted := verify(t, pool, keyring, nil).Head
@@ -64,20 +74,26 @@ func TestAcceptAuditGap(t *testing.T) {
 	}
 	before := state(t, pool)
 
-	entries, err := accept(pool, 0)
+	entries, code, err := list(pool)
 	if err != nil || len(entries) != 2 || entries[0].Action != audit.ActionSecretRevealed || entries[1].Timestamp.Before(entries[0].Timestamp) {
 		t.Fatalf("dry run: %+v %v", entries, err)
 	}
-	for _, wrong := range []int{1, 3} {
-		if _, err := accept(pool, wrong); !errors.Is(err, audit.ErrGapCount) {
-			t.Fatalf("confirming %d: %v", wrong, err)
+	for _, wrong := range []string{"2", "2-0000000000000000", "3" + code[1:]} {
+		if _, _, err := audit.AcceptGap(context.Background(), pool, keyring, wrong); !errors.Is(err, audit.ErrGapChanged) {
+			t.Fatalf("confirming %s: %v", wrong, err)
 		}
 	}
 	if state(t, pool) != before {
-		t.Fatal("a dry run or a wrong number changed something")
+		t.Fatal("a dry run or a wrong code changed something")
 	}
 
-	if got, err := accept(pool, 2); err != nil || len(got) != 2 {
+	// The same number of entries, but not the ones that were listed
+	exec(t, pool, `UPDATE audit_logs SET user_agent = 'swapped' WHERE id = $1`, entries[0].ID)
+	if _, _, err := audit.AcceptGap(context.Background(), pool, keyring, code); !errors.Is(err, audit.ErrGapChanged) {
+		t.Fatalf("an entry changed after it was listed: %v", err)
+	}
+
+	if got, err := accept(pool); err != nil || len(got) != 2 {
 		t.Fatalf("accept: %v %v", got, err)
 	}
 	wantOK(t, verify(t, pool, keyring, &noted), 5)
@@ -96,7 +112,7 @@ func TestAcceptAuditGap(t *testing.T) {
 
 	// A second overlap, later, is accepted the same way
 	oldInsert(t, pool, user)
-	if _, err := accept(pool, 1); err != nil {
+	if got, err := accept(pool); err != nil || len(got) != 1 {
 		t.Fatal(err)
 	}
 	wantOK(t, verify(t, pool, keyring, &noted), 8)
@@ -128,6 +144,18 @@ func TestAcceptAuditGapRefuses(t *testing.T) {
 			oldInsert(t, pool, user)
 			exec(t, pool, `UPDATE audit_logs SET seq = NULL WHERE seq = 1`)
 		},
+		"an older entry was deleted": func() {
+			exec(t, pool, `DELETE FROM audit_logs WHERE id = `+oldest)
+			oldInsert(t, pool, user)
+		},
+		"a chained entry was altered": func() {
+			oldInsert(t, pool, user)
+			exec(t, pool, `UPDATE audit_logs SET user_agent = 'x' WHERE seq = 1`)
+		},
+		"a chained entry was deleted": func() {
+			oldInsert(t, pool, user)
+			exec(t, pool, `DELETE FROM audit_logs WHERE seq = 2`)
+		},
 		"the chain record was altered": func() {
 			oldInsert(t, pool, user)
 			exec(t, pool, `UPDATE audit_chain SET pre_count = 2`)
@@ -137,9 +165,9 @@ func TestAcceptAuditGapRefuses(t *testing.T) {
 			tamper()
 			defer restore()
 			before := state(t, pool)
-			for _, confirm := range []int{0, 1, 2} {
-				if _, err := accept(pool, confirm); err == nil || errors.Is(err, audit.ErrGapCount) {
-					t.Fatalf("confirm %d: %v", confirm, err)
+			for _, confirm := range []string{"", "1-0000000000000000"} {
+				if _, code, err := audit.AcceptGap(context.Background(), pool, keyring, confirm); err == nil || code != "" || errors.Is(err, audit.ErrGapChanged) {
+					t.Fatalf("confirm %q: %q %v", confirm, code, err)
 				}
 			}
 			if state(t, pool) != before {
@@ -148,11 +176,10 @@ func TestAcceptAuditGapRefuses(t *testing.T) {
 		})
 	}
 
-	// One deleted and one inserted leaves the count unchanged: nothing is accepted, and
-	// verification still fails
+	// One deleted and one inserted leaves the count unchanged
 	exec(t, pool, `DELETE FROM audit_logs WHERE id = `+oldest)
 	oldInsert(t, pool, user)
-	if entries, err := accept(pool, 1); err != nil || len(entries) != 0 {
+	if entries, err := accept(pool); err == nil {
 		t.Fatalf("replaced entry: %v %v", entries, err)
 	}
 	wantBreak(t, verify(t, pool, keyring, nil), 0, audit.BreakChanged)
@@ -177,7 +204,7 @@ func TestAppendsWhileAcceptingMakeOneChain(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, err := accept(pool, 20)
+				_, err := accept(pool)
 				errs <- err
 			}()
 		}

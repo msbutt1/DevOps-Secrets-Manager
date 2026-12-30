@@ -5,9 +5,9 @@
 //	keys verify-data check that the configured keys decrypt every stored value
 //	keys verify-audit [--expect-head SEQ:HASH]
 //	                 check the audit log's hash chain; exits 1 if it is broken
-//	keys accept-audit-gap [--yes N]
+//	keys accept-audit-gap [--yes CODE]
 //	                 list the entries an overlapping deploy wrote without a number, and with
-//	                 --yes N (the number listed) take them into the chain
+//	                 --yes CODE (printed with the list) take exactly those into the chain
 //	keys disable-mfa <email>
 //	                 turn two-factor login off for someone who lost their authenticator and
 //	                 recovery codes; it also signs them out and ends any login lock
@@ -26,7 +26,6 @@ import (
 	"os"
 	"slices"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,9 +45,9 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: keys status | rotate-kek | verify-data | verify-audit [--expect-head SEQ:HASH] | accept-audit-gap [--yes N] | disable-mfa <email>"
+	const usage = "usage: keys status | rotate-kek | verify-data | verify-audit [--expect-head SEQ:HASH] | accept-audit-gap [--yes CODE] | disable-mfa <email>"
 	var expect *audit.Head
-	var confirm int
+	var confirm string
 	switch {
 	case len(args) == 1 && (args[0] == "status" || args[0] == "rotate-kek" || args[0] == "verify-data" ||
 		args[0] == "verify-audit" || args[0] == "accept-audit-gap"):
@@ -59,11 +58,9 @@ func run(args []string) error {
 		}
 		expect = &head
 	case len(args) == 3 && args[0] == "accept-audit-gap" && args[1] == "--yes":
-		n, err := strconv.Atoi(args[2])
-		if err != nil || n < 1 {
+		if confirm = args[2]; confirm == "" {
 			return errors.New(usage)
 		}
-		confirm = n
 	case len(args) == 2 && args[0] == "disable-mfa":
 	default:
 		return errors.New(usage)
@@ -222,8 +219,8 @@ func verifyAudit(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyrin
 	return nil
 }
 
-func acceptAuditGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, confirm int) error {
-	entries, err := audit.AcceptGap(ctx, pool, keyring, confirm)
+func acceptAuditGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, confirm string) error {
+	entries, code, err := audit.AcceptGap(ctx, pool, keyring, confirm)
 	for _, e := range entries {
 		fmt.Printf("  %s  %s  %s  %s\n", e.ID, e.Timestamp.UTC().Format(time.RFC3339Nano), e.Action, e.ResourceType)
 	}
@@ -232,11 +229,11 @@ func acceptAuditGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Key
 		return err
 	case len(entries) == 0:
 		fmt.Println("Nothing to accept: no entries without a number have appeared since the chain began")
-	case confirm == 0:
+	case confirm == "":
 		fmt.Printf("\n%d entries have no number. An old API instance writing during a deploy causes this, but so does\n", len(entries))
 		fmt.Println("anyone inserting rows into the database: nothing proves who wrote them. Accepting them vouches for")
 		fmt.Println("them, adds them to the chain and leaves a permanent audit.gap_accepted entry. Nothing has changed.")
-		fmt.Printf("If they are what you expect, run: keys accept-audit-gap --yes %d\n", len(entries))
+		fmt.Printf("If they are what you expect, run: keys accept-audit-gap --yes %s\n", code)
 	default:
 		fmt.Printf("Accepted %d entries. Run: keys verify-audit\n", len(entries))
 	}
