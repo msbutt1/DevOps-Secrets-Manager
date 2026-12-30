@@ -145,7 +145,10 @@ export const InvitePage = () => {
         </div>
         <div className="p-win-md">{body}</div>
         <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
-          <Link to="/" className="text-win-small text-info hover:underline">
+          <Link
+            to="/"
+            className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+          >
             Go to Vault Console
           </Link>
         </div>

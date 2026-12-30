@@ -140,6 +140,37 @@ describe('DashboardPage', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('2 need attention');
   });
 
+  it('ranks what a shortened map left out together with what it has', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show({ ...map, total: 6000 }, [
+      { ...alert, type: 'secret_expiring', targetId: 's9', targetName: 'A_LATER_KEY' },
+    ]);
+    const panel = await attention();
+    await panel.findByRole('link', { name: /A_LATER_KEY/ });
+    const names = panel.getAllByRole('link').map((link) => link.textContent);
+    expect(names[0]).toContain('OLD_KEY');
+    expect(names[1]).toContain('A_LATER_KEY');
+  });
+
+  it('gives a lower bound when it cannot see everything', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show(
+      null,
+      Array.from({ length: 50 }, (_, i) => ({ ...alert, targetId: `k${i}` })),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('At least 50 need attention'),
+    );
+  });
+
+  it('says there are no alerts, not that nothing is due, with half the answer', async () => {
+    vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
+    show({ total: 6000, secrets: [map.secrets[1]] } as HealthMap, []);
+    expect(await (await attention()).findByText(/^No alerts\./)).toBeInTheDocument();
+    expect(screen.getByTestId('status')).toHaveTextContent('No alerts');
+    expect(screen.queryByText(/Nothing is expired/)).not.toBeInTheDocument();
+  });
+
   it('does not claim that all is well when a shortened map is all it has', async () => {
     vi.spyOn(statsApi, 'get').mockResolvedValue(stats);
     show({ total: 6000, secrets: [map.secrets[1]] } as HealthMap, new Error('Down'));

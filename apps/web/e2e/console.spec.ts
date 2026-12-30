@@ -144,6 +144,7 @@ test('a gap between environments starts the missing key', async () => {
 test('rotating the vault key keeps the value', async () => {
   await dashboard();
   await openVault(page, vaultName);
+  await page.getByRole('tab', { name: /^production/ }).click();
   await reveal();
 
   await page.getByRole('button', { name: 'Rotate Key' }).click();

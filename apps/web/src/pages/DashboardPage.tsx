@@ -16,7 +16,7 @@ import {
   useHealthMap,
 } from '@/hooks/use-dashboard';
 import { formatUptime } from '@/lib/format';
-import { byUrgency, describeHealth, needsAttention, secretPath } from '@/lib/health-map';
+import { compareUrgency, describeHealth, needsAttention, secretPath } from '@/lib/health-map';
 import { LoadingState } from '@/components/LoadingState';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import {
@@ -45,6 +45,8 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 const actionLabels = new Map<string, string>(AUDIT_ACTIONS.map((a) => [a.value, a.label]));
 
 const MAX_ATTENTION = 50;
+/** What the API sends at most */
+const MAX_ALERTS = 50;
 
 interface AttentionItem {
   id: string;
@@ -178,22 +180,34 @@ export const DashboardPage = () => {
       }
     }
   }
-  const attention: AttentionItem[] = [
-    ...[...secretAlerts.values()]
-      .sort((a, b) => ALERT_ORDER.indexOf(a.type) - ALERT_ORDER.indexOf(b.type))
-      .map(fromAlert),
-    ...byUrgency((healthMap?.secrets ?? []).filter(needsAttention)).map((secret) => ({
+  const inMap: AttentionItem[] = (healthMap?.secrets ?? [])
+    .filter(needsAttention)
+    .map((secret) => ({
       id: secret.secretId,
       to: secretPath(secret),
       title: secret.keyName,
       where: `${secret.vaultName} / ${secret.environmentName}`,
       status: describeHealth(secret),
       state: secret.state,
-    })),
+    }));
+  const attention: AttentionItem[] = [
+    ...[...[...secretAlerts.values()].map(fromAlert), ...inMap].sort(
+      (a, b) =>
+        compareUrgency({ state: a.state ?? 'none' }, { state: b.state ?? 'none' }) ||
+        a.title.localeCompare(b.title),
+    ),
     ...alerts.filter((alert) => alert.type === 'member_inactive').map(fromAlert),
   ];
-  // A partial answer must not read as a clean bill of health
-  const attentionKnown = mapComplete || alertsLoaded;
+  // The API stops at MAX_ALERTS, and its alerts leave out rotations that are only coming up
+  const mayBeMore = !mapComplete && (!!healthMap || alerts.length >= MAX_ALERTS);
+  const attentionText =
+    attention.length > 0
+      ? `${mayBeMore ? 'At least ' : ''}${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`
+      : mapComplete
+        ? 'Nothing needs attention'
+        : alertsLoaded
+          ? 'No alerts'
+          : 'Attention unknown';
 
   // Loading state
   if (vaultsLoading || auditLoading || statsLoading) {
@@ -230,11 +244,7 @@ export const DashboardPage = () => {
         count(stats.vaults, 'vault'),
         count(stats.environments, 'environment'),
         <span key="attention" className={attention.length > 0 ? 'font-semibold text-warning' : ''}>
-          {attention.length === 0
-            ? attentionKnown
-              ? 'Nothing needs attention'
-              : 'Attention unknown'
-            : `${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`}
+          {attentionText}
         </span>,
         <span key="people" title={`Logged in within ${stats.activeWindowDays} days`}>
           {stats.activeUsers} of {count(stats.users, 'person', 'people')} active
@@ -354,7 +364,8 @@ export const DashboardPage = () => {
               ))}
               {attention.length > MAX_ATTENTION && (
                 <p className="px-2 py-1 text-center text-muted-foreground">
-                  The {MAX_ATTENTION} most urgent of {attention.length}.
+                  The {MAX_ATTENTION} most urgent of {mayBeMore ? 'at least ' : ''}
+                  {attention.length}.
                 </p>
               )}
               {alertsError && (
@@ -362,8 +373,14 @@ export const DashboardPage = () => {
               )}
               {!alertsError && attention.length === 0 && (
                 <div className="px-2 py-4 text-center text-muted-foreground">
-                  <Check size={16} className="mx-auto mb-1 text-success" />
-                  Nothing is expired, overdue or due soon.
+                  {mapComplete ? (
+                    <>
+                      <Check size={16} className="mx-auto mb-1 text-success" />
+                      Nothing is expired, overdue or due soon.
+                    </>
+                  ) : (
+                    'No alerts. Rotations that are only coming up are not checked here.'
+                  )}
                 </div>
               )}
             </div>

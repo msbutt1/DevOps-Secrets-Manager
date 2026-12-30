@@ -846,7 +846,7 @@
 
   .secrets-table tr {
     display: grid;
-    grid-template-columns: 30px 1fr;
+    grid-template-columns: 40px 1fr;
     padding: 4px 0;
   }
 
@@ -888,8 +888,8 @@
   }
 
   .win-checkbox {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
 }
 

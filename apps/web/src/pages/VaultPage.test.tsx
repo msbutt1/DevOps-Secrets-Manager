@@ -30,11 +30,11 @@ const Go = () => {
   return <button onClick={() => navigate('/vaults/b')}>Go to vault b</button>;
 };
 
-function show() {
+function show(at = '/vaults/a') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/vaults/a']}>
+      <MemoryRouter initialEntries={[at]}>
         <Go />
         <Routes>
           <Route path="/vaults/:id" element={<VaultPage />} />
@@ -43,6 +43,7 @@ function show() {
       <Toaster />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 const box = (key: string) => screen.getByRole('checkbox', { name: `Select ${key}` });
@@ -203,6 +204,47 @@ describe('VaultPage', () => {
     expect(screen.getByRole('button', { name: /Export/ })).toBeDisabled();
   });
 
+  it('will not delete an environment on the word of an old, empty list', async () => {
+    vi.mocked(secretsApi.list).mockResolvedValue([]);
+    const client = show();
+    expect(await screen.findByRole('button', { name: 'Add First Secret' })).toBeInTheDocument();
+    const remove = screen.getByRole('button', { name: /Delete Environment/ });
+    await waitFor(() => expect(remove).toBeEnabled());
+
+    vi.mocked(secretsApi.list).mockRejectedValue(new Error('Down'));
+    await act(() => client.invalidateQueries({ queryKey: ['secrets'] }));
+    expect(await screen.findByText('Could not load the secrets in development')).toBeVisible();
+    expect(remove).toBeDisabled();
+  });
+
+  it('keeps showing a list that could not be refreshed, and says it may be old', async () => {
+    const client = show();
+    await screen.findByText('ALPHA');
+    vi.mocked(secretsApi.list).mockRejectedValue(new Error('Down'));
+    await act(() => client.invalidateQueries({ queryKey: ['secrets'] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('may be out of date');
+    expect(screen.getByText('ALPHA')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Delete Environment/ })).toBeDisabled();
+  });
+
+  it('opens the environment a link names when the vault answers last', async () => {
+    let finish!: () => void;
+    const late = new Promise<void>((resolve) => (finish = resolve));
+    vi.mocked(vaultsApi.get).mockImplementation(async (id) => {
+      await late;
+      return { id, name: `vault-${id}`, userRole: 'owner' } as never;
+    });
+    show('/vaults/a?env=production&q=CHARLIE');
+    await waitFor(() => expect(secretsApi.list).toHaveBeenCalledWith('a-production'));
+    await act(async () => finish());
+    expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^production/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(filter()).toHaveValue('CHARLIE');
+  });
+
   it('never offers a token for one environment in the dialog of another', async () => {
     let finish!: (token: never) => void;
     vi.spyOn(serviceTokensApi, 'list').mockResolvedValue([]);
@@ -250,6 +292,23 @@ describe('VaultPage', () => {
       await screen.findByText('BRAVO');
       await waitFor(() => expect(get).toHaveBeenCalled());
       expect(grid()).not.toBeInTheDocument();
+    });
+
+    it('asks for the map again after an environment is deleted', async () => {
+      const get = vi
+        .spyOn(statsApi, 'healthMap')
+        .mockResolvedValue({ total: 1, secrets: [alpha] } as never);
+      vi.spyOn(environmentsApi, 'delete').mockResolvedValue(undefined as never);
+      show();
+      await screen.findByText('ALPHA');
+      const open = screen.getByRole('button', { name: /Delete Environment/ });
+      await waitFor(() => expect(open).toBeEnabled());
+      fireEvent.click(open);
+      const dialog = screen.getByRole('dialog');
+      fireEvent.change(dialog.querySelector('input')!, { target: { value: 'development' } });
+      const before = get.mock.calls.length;
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Environment' }));
+      await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(before));
     });
 
     it('asks for the map again after a gap is filled', async () => {

@@ -108,7 +108,7 @@ const RowButton = ({ label, keyName, onClick, disabled, children }: RowButtonPro
 );
 
 const VaultView = ({ id }: { id: string }) => {
-  const [activeEnv, setActiveEnv] = useState<EnvironmentName>('');
+  const [chosenEnv, setActiveEnv] = useState<EnvironmentName>('');
   const [searchParams, setSearchParams] = useSearchParams();
   // A search result links here with the environment and key name it matched
   const [filter, setFilter] = useState(() => searchParams.get('q') ?? '');
@@ -167,6 +167,10 @@ const VaultView = ({ id }: { id: string }) => {
     isFetching: refetchingEnvs,
   } = useEnvironments(id || '');
 
+  // The chosen environment, or the first while that one does not exist
+  const activeEnv =
+    environments.find((e) => e.name === chosenEnv)?.name ?? environments[0]?.name ?? '';
+
   // Follow ?env= and ?q= from a search result, then drop them from the address bar
   useEffect(() => {
     const wantedEnv = searchParams.get('env');
@@ -176,13 +180,6 @@ const VaultView = ({ id }: { id: string }) => {
     if (wantedKey) setFilter(wantedKey);
     if (!wantedEnv || environments.length > 0) setSearchParams({}, { replace: true });
   }, [searchParams, environments, setSearchParams]);
-
-  // Set activeEnv to first available environment when environments load
-  useEffect(() => {
-    if (environments.length > 0 && !environments.find((e) => e.name === activeEnv)) {
-      setActiveEnv(environments[0].name);
-    }
-  }, [environments, activeEnv]);
 
   // Get current environment ID from activeEnv state
   const currentEnvId = environments.find((e) => e.name === activeEnv)?.id;
@@ -199,6 +196,8 @@ const VaultView = ({ id }: { id: string }) => {
     isFetching: refetchingSecrets,
   } = useSecrets(currentEnvId || '');
   const allSecrets = useMemo(() => secretList ?? [], [secretList]);
+  // A list kept from an earlier visit is not proof of what is there now
+  const secretsKnown = !!secretList && !secretsError;
 
   const { canCreate, canEdit, canReveal } = usePermission(vault?.userRole || 'viewer');
 
@@ -442,11 +441,6 @@ const VaultView = ({ id }: { id: string }) => {
     document.getElementById(`env-tab-${target.id}`)?.focus();
   };
 
-  // No environments state - set default to first available environment
-  if (environments.length > 0 && !currentEnvId) {
-    setActiveEnv(environments[0].name);
-  }
-
   return (
     <AppLayout
       title={vault.name}
@@ -676,12 +670,28 @@ const VaultView = ({ id }: { id: string }) => {
                   </PermissionGate>
                 </div>
 
+                {secretsError && allSecrets.length > 0 && (
+                  <p
+                    role="alert"
+                    className="flex flex-wrap items-center gap-2 border-b border-border px-2 py-1 text-warning"
+                  >
+                    This list could not be refreshed and may be out of date.
+                    <Button
+                      className="!min-w-0"
+                      onClick={() => refetchSecrets()}
+                      disabled={refetchingSecrets}
+                    >
+                      Try Again
+                    </Button>
+                  </p>
+                )}
+
                 {/* Secrets Table */}
                 {secretsLoading ? (
                   <div className="m-2">
                     <LoadingState type="table" rows={3} columns={6} />
                   </div>
-                ) : !secretList ? (
+                ) : !secretsKnown && allSecrets.length === 0 ? (
                   <div className="m-2">
                     <ErrorMessage
                       error={secretsError}
@@ -867,7 +877,7 @@ const VaultView = ({ id }: { id: string }) => {
 
                 <div className="flex min-h-[34px] items-center justify-between gap-2 border-t border-border px-2 py-1">
                   <span role="status">
-                    {!secretList
+                    {!secretsKnown
                       ? secretsLoading
                         ? 'Loading secrets...'
                         : `Secrets in ${activeEnv} could not be loaded`
@@ -879,7 +889,7 @@ const VaultView = ({ id }: { id: string }) => {
                     <Button
                       onClick={() => setDeleteEnvConfirm(true)}
                       // Its confirmation says how many secrets go with it, so that must be known
-                      disabled={!secretList}
+                      disabled={!secretsKnown || refetchingSecrets}
                       className="!min-w-0 flex shrink-0 items-center gap-1 text-warning"
                       title={`Delete the ${activeEnv} environment and its secrets`}
                     >
@@ -980,7 +990,7 @@ const VaultView = ({ id }: { id: string }) => {
       />
 
       <ConfirmDialog
-        isOpen={deleteEnvConfirm}
+        isOpen={deleteEnvConfirm && secretsKnown}
         title="Delete Environment"
         message={`Deleting ${activeEnv} removes the environment and all ${allSecrets.length} secret${allSecrets.length === 1 ? '' : 's'} in it. This cannot be undone.`}
         type="error"

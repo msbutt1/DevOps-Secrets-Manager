@@ -80,7 +80,10 @@ export const ResetPasswordPage = () => {
           ) : !token ? (
             <Panel>
               <p className="text-win-body mb-2">This page needs the link from the reset email.</p>
-              <Link to="/forgot-password" className="text-win-small text-info hover:underline">
+              <Link
+                to="/forgot-password"
+                className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+              >
                 Request a new link
               </Link>
             </Panel>
@@ -98,7 +101,7 @@ export const ResetPasswordPage = () => {
                     {linkInvalid && (
                       <Link
                         to="/forgot-password"
-                        className="text-win-small text-info hover:underline"
+                        className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
                       >
                         Request a new link
                       </Link>

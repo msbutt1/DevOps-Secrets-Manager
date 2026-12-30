@@ -54,7 +54,10 @@ export const ForgotPasswordPage = () => {
                 </div>
               </Panel>
               <div className="flex justify-end pt-2 border-t border-border">
-                <Link to="/login" className="text-win-small text-info hover:underline">
+                <Link
+                  to="/login"
+                  className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+                >
                   Back to login
                 </Link>
               </div>
@@ -95,7 +98,10 @@ export const ForgotPasswordPage = () => {
                   />
                 </div>
                 <div className="flex justify-between items-center gap-2 pt-2 border-t border-border">
-                  <Link to="/login" className="text-win-small text-info hover:underline">
+                  <Link
+                    to="/login"
+                    className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+                  >
                     Back to login
                   </Link>
                   <Button type="submit" disabled={isSubmitting || !email}>

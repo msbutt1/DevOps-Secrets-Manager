@@ -251,7 +251,10 @@ export const RegisterPage = () => {
             </p>
 
             <div className="flex justify-between items-center gap-2 pt-2 border-t border-border">
-              <Link to="/login" className="text-win-small text-info hover:underline">
+              <Link
+                to="/login"
+                className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+              >
                 Already have an account?
               </Link>
               <Button type="submit" disabled={isSubmitting || !email || !password || !name}>
@@ -263,7 +266,10 @@ export const RegisterPage = () => {
 
         {/* Status Bar */}
         <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
-          <Link to="/legal" className="text-win-small text-info hover:underline">
+          <Link
+            to="/legal"
+            className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+          >
             Privacy and terms
           </Link>
         </div>
