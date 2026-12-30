@@ -343,6 +343,8 @@ export function createState() {
     audit,
     tokens,
     invites: [] as Schemas['Invite'][],
+    /** Two-factor login: off until the visitor turns it on */
+    mfa: { enabled: false, pending: false, recoveryCodes: [] as string[] },
     sessions: [
       session(1, 0, '192.0.2.10', navigator.userAgent, true),
       session(12, 2, '198.51.100.7', 'secrets-cli/1.1 (linux)'),

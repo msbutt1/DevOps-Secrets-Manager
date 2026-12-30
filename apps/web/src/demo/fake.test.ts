@@ -280,7 +280,41 @@ describe('the demo API', () => {
     expect((await auditApi.list({ startDate: today })).total).toBeGreaterThan(0);
   });
 
+  it('turns two-factor login on and off, taking any six digits', async () => {
+    const enabled = async () => (await authApi.me()).mfaEnabled;
+    expect(await enabled()).toBe(false);
+    await fails(authApi.mfaEnable('123456'), 'mfa_not_pending', 409);
+    await fails(authApi.mfaDisable('x', '123456'), 'mfa_not_enabled', 409);
+    await fails(authApi.mfaReplaceRecoveryCodes('x', '123456'), 'mfa_not_enabled', 409);
+    await fails(authApi.mfaSetup(''), 'invalid_request', 400);
+
+    const setup = await authApi.mfaSetup('made-up');
+    expect(setup.otpauthUri).toContain(`secret=${setup.secret}`);
+    await fails(authApi.mfaEnable('12345'), 'invalid_mfa_code', 400);
+    expect(await lastAction()).toBe('login.failure');
+    const { recoveryCodes } = await authApi.mfaEnable('123 456');
+    expect(recoveryCodes).toHaveLength(10);
+    expect(recoveryCodes.every((code) => code.startsWith('DEMO-NOTA-REAL-'))).toBe(true);
+    expect(await enabled()).toBe(true);
+    expect(await lastAction()).toBe('user.mfa_enabled');
+    expect(await sessionsApi.list()).toHaveLength(1);
+    await fails(authApi.mfaSetup('made-up'), 'mfa_already_enabled', 409);
+
+    await fails(
+      authApi.mfaReplaceRecoveryCodes('made-up', recoveryCodes[0]),
+      'invalid_mfa_code',
+      400,
+    );
+    await authApi.mfaReplaceRecoveryCodes('made-up', '000000');
+    expect(await lastAction()).toBe('user.mfa_recovery_codes_replaced');
+    await authApi.mfaDisable('made-up', recoveryCodes[0].toLowerCase());
+    expect(await enabled()).toBe(false);
+    const actions = (await auditApi.list({ limit: 2 })).data.map((e) => e.action);
+    expect(actions).toEqual(['user.mfa_disabled', 'user.mfa_recovery_used']);
+  });
+
   it('signs out sessions and leaves the demo on logout', async () => {
+    client.setTransport(createDemoTransport({ leave }));
     const sessions = await sessionsApi.list();
     await sessionsApi.revoke(sessions.find((s) => !s.current)!.id);
     expect(await sessionsApi.revokeOthers()).toEqual({ sessionsRevoked: 0 });

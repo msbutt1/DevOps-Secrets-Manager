@@ -175,6 +175,7 @@ function createRoutes(db: State, leave: () => void): Route[] {
     email: me.email,
     name: me.name,
     created_at: me.joined_at,
+    mfa_enabled: db.mfa.enabled,
     organizations: [{ id: organization.id, name: organization.name, role: me.org_role }],
   }));
   on('post', '/auth/register', 201, () => {
@@ -192,6 +193,80 @@ function createRoutes(db: State, leave: () => void): Route[] {
   const noMail = () => ({ message: 'This is the demo, so no email is sent.' });
   on('post', '/auth/forgot-password', 202, noMail);
   on('post', '/auth/resend-verification', 202, noMail);
+
+  // ---------- two-factor login ----------
+  // There is no password and no authenticator secret to check against: any password and any six
+  // digits pass. The banner says so on the settings page.
+  const onAccount = (action: AuditAction, metadata?: Record<string, unknown>) =>
+    record(action, { type: 'user', id: me.id, name: me.email }, {}, metadata);
+  const given = (message: string, ...fields: string[]) => {
+    if (fields.some((field) => !field)) throw invalid(message, 'invalid_request');
+  };
+  const conflict = (code: string, message: string) => new Failure(409, code, message);
+  const normalize = (code: string) => code.replace(/[\s-]/g, '').toUpperCase();
+  const wrongCode = (operation: string) => {
+    onAccount('login.failure', { reason: 'invalid_mfa_code', operation });
+    return invalid(
+      'That code is wrong or has already been used. Try the next one your app shows.',
+      'invalid_mfa_code',
+    );
+  };
+  const checkDigits = (code: string, operation: string) => {
+    if (!/^\d{6}$/.test(normalize(code))) throw wrongCode(operation);
+  };
+  const requireMfa = () => {
+    if (!db.mfa.enabled) throw conflict('mfa_not_enabled', 'two-factor login is not on');
+  };
+  const newRecoveryCodes = () => {
+    db.mfa.recoveryCodes = Array.from(
+      { length: 10 },
+      (_, i) => `DEMO-NOTA-REAL-${String(i + 1).padStart(4, '0')}`,
+    );
+    return { recovery_codes: db.mfa.recoveryCodes };
+  };
+
+  on('post', '/auth/mfa/setup', 200, ({ body }) => {
+    given('Current password is required', body.password);
+    if (db.mfa.enabled) throw conflict('mfa_already_enabled', 'two-factor login is already on');
+    db.mfa.pending = true;
+    const secret = 'DEMONOTAREALSECRET';
+    const issuer = encodeURIComponent('Vault Console demo');
+    return {
+      secret,
+      otpauth_uri: `otpauth://totp/${issuer}:${me.email}?secret=${secret}&issuer=${issuer}`,
+    };
+  });
+  on('post', '/auth/mfa/enable', 200, ({ body }) => {
+    given('Code is required', body.code);
+    if (db.mfa.enabled) throw conflict('mfa_already_enabled', 'two-factor login is already on');
+    if (!db.mfa.pending) {
+      throw conflict('mfa_not_pending', 'two-factor setup has not been started');
+    }
+    checkDigits(body.code, 'mfa_enable');
+    Object.assign(db.mfa, { enabled: true, pending: false });
+    const revoked = db.sessions.filter((s) => !s.current).length;
+    remove(db.sessions, (s) => !s.current);
+    onAccount('user.mfa_enabled', { refresh_tokens_revoked: revoked });
+    return newRecoveryCodes();
+  });
+  on('post', '/auth/mfa/disable', 204, ({ body }) => {
+    given('Current password and code are required', body.password, body.code);
+    requireMfa();
+    const code = normalize(body.code);
+    const recovery = db.mfa.recoveryCodes.some((c) => normalize(c) === code);
+    if (!recovery) checkDigits(code, 'mfa_disable');
+    Object.assign(db.mfa, { enabled: false, recoveryCodes: [] });
+    if (recovery) onAccount('user.mfa_recovery_used');
+    onAccount('user.mfa_disabled');
+  });
+  on('post', '/auth/mfa/recovery-codes', 200, ({ body }) => {
+    given('Current password and code are required', body.password, body.code);
+    requireMfa();
+    // As in the API, a recovery code cannot be turned into ten new ones
+    checkDigits(body.code, 'mfa_recovery_codes');
+    onAccount('user.mfa_recovery_codes_replaced');
+    return newRecoveryCodes();
+  });
 
   on('get', '/auth/sessions', 200, () => db.sessions);
   on('delete', '/auth/sessions/{id}', 204, ({ ids: [id] }) => {
