@@ -21,6 +21,8 @@ All notable changes to this project are recorded here. The format follows
   [docs/operations.md](docs/operations.md)
 - An aarch64 Linux build of the CLI, and build provenance attestations for every CLI archive
 - A release stops when the tag and the versions in the web app, CLI and changelog disagree
+- Optional crash reports to Sentry (`APP_SENTRY_DSN`), which never include error texts, names,
+  emails or values, and a window that offers to reload when the web app crashes
 - A link to one break-in answer, such as `/?breakin=token`
 
 ### Changed
