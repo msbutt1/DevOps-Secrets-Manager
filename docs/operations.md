@@ -217,7 +217,7 @@ A report is built from a fixed list of fields, not cleaned up afterwards:
   because a caller can choose its own
 - the version and the environment name
 - for the web app: the error's type, the page with IDs replaced, and positions in the minified
-  script
+  scripts, which are named by the hash in their file name
 
 Never sent: secret values, key names, vault names, emails, user IDs, visitor addresses, headers,
 bodies or query strings. One process sends at most 30 reports a minute, and up to 10 more for web

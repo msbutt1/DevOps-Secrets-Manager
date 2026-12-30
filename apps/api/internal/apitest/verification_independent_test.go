@@ -265,7 +265,7 @@ func TestIndependentErrorReportsExcludeRequestData(t *testing.T) {
 
 	reporter.Flush(3 * time.Second)
 	payload := envelopes.String()
-	for _, safe := range []string{"P0001", "/vaults/{vault_id}/envs", "TypeError", "index-Ab12xyz9.js"} {
+	for _, safe := range []string{"P0001", "/vaults/{vault_id}/envs", "TypeError", "/assets/*-Ab12xyz9.js"} {
 		if !strings.Contains(payload, safe) {
 			t.Errorf("reports did not include expected safe field %q", safe)
 		}

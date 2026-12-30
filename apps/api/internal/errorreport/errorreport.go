@@ -256,6 +256,18 @@ type BrowserFrame struct {
 	Column int    `json:"column"`
 }
 
+// assetHash is the part of a built file's name that the build made up.
+var assetHash = regexp.MustCompile(`-([A-Za-z0-9_-]{8})\.js$`)
+
+// place names a script by its hash alone, which is enough to find it in a build. The rest of the
+// name could be anything, because anyone can send a report.
+func place(file string) string {
+	if m := assetHash.FindStringSubmatch(file); m != nil {
+		return "/assets/*-" + m[1] + ".js"
+	}
+	return "unknown"
+}
+
 func (b BrowserError) fill(event *sentry.Event, exception *sentry.Exception) {
 	event.ServerName = webServer
 	event.Transaction = b.Page
@@ -265,10 +277,10 @@ func (b BrowserError) fill(event *sentry.Event, exception *sentry.Exception) {
 	for i := len(b.Frames) - 1; i >= 0; i-- {
 		f := b.Frames[i]
 		exception.Stacktrace.Frames = append(exception.Stacktrace.Frames, sentry.Frame{
-			Filename: f.File, Lineno: f.Line, Colno: f.Column, InApp: true,
+			Filename: place(f.File), Lineno: f.Line, Colno: f.Column, InApp: true,
 		})
 	}
 	if len(b.Frames) > 0 {
-		event.Fingerprint = []string{"web", b.Name, b.Frames[0].File, strconv.Itoa(b.Frames[0].Line), strconv.Itoa(b.Frames[0].Column)}
+		event.Fingerprint = []string{"web", b.Name, place(b.Frames[0].File), strconv.Itoa(b.Frames[0].Line), strconv.Itoa(b.Frames[0].Column)}
 	}
 }
