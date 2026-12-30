@@ -66,7 +66,9 @@ mv "$partial" "$file"
 echo "wrote $file ($(du -h "$file" | cut -f1)) and its checksum"
 
 # Keep the newest $KEEP dumps
-ls -1t "$OUT_DIR/${DB_NAME}-"*.sql.gz 2>/dev/null | tail -n "+$((KEEP + 1))" | while read -r old; do
+d='[0-9]'
+# The whole time stamp, so that "app" does not count the dumps of "app-reports" as its own
+ls -1t "$OUT_DIR/${DB_NAME}-"$d$d$d$d$d$d$d${d}T$d$d$d$d$d${d}Z*.sql.gz 2>/dev/null | tail -n "+$((KEEP + 1))" | while read -r old; do
   rm -f "$old" "$old.sha256"
   echo "removed $old"
 done

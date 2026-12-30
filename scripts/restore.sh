@@ -9,7 +9,8 @@
 # "db" service, into the database and role that container was set up with.
 #
 # A database that already holds anything is refused. --force replaces it: the "public" schema
-# is dropped, with everything in it, before the dump is loaded. Stop the API first.
+# is dropped, with everything in it, before the dump is loaded. Stop the API first. A database with
+# schemas of its own besides "public" is refused even then: restore into a new one and switch.
 #
 # Afterwards run "keys verify-data" to prove the master key you hold decrypts what was restored.
 set -euo pipefail
@@ -88,21 +89,13 @@ objects_query="
   JOIN pg_namespace n ON n.oid = o.ns
   WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = o.oid AND d.deptype = 'e')"
-# What CASCADE could take from other schemas: relations, columns, functions, types, constraints,
-# defaults, triggers and policies
-outside_query="
-  SELECT count(*) FROM (
-    SELECT relnamespace AS ns FROM pg_class
-    UNION ALL SELECT c.relnamespace FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE NOT a.attisdropped
-    UNION ALL SELECT pronamespace FROM pg_proc
-    UNION ALL SELECT typnamespace FROM pg_type
-    UNION ALL SELECT connamespace FROM pg_constraint
-    UNION ALL SELECT c.relnamespace FROM pg_attrdef d JOIN pg_class c ON c.oid = d.adrelid
-    UNION ALL SELECT c.relnamespace FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-    UNION ALL SELECT c.relnamespace FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
-  ) o
-  JOIN pg_namespace n ON n.oid = o.ns
-  WHERE n.nspname NOT IN ('public', 'pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp)'"
+# Schemas that --force cannot answer for: the dump replaces its own, and dropping "public" takes
+# whatever depends on it
+others_query="
+  SELECT string_agg(quote_ident(n.nspname), ', ' ORDER BY n.nspname) FROM pg_namespace n
+  WHERE n.nspname NOT IN ('public', 'information_schema') AND n.nspname !~ '^pg_'
+    AND NOT EXISTS (SELECT 1 FROM pg_depend d
+      WHERE d.classid = 'pg_namespace'::regclass AND d.objid = n.oid AND d.deptype = 'e')"
 
 objects="$(run_psql -tAc "$objects_query" </dev/null)"
 
@@ -114,13 +107,11 @@ if [ "$objects" != "0" ]; then
   $force || die "\"$DB_NAME\" is not empty ($objects objects); nothing was changed. Use --force to OVERWRITE it"
   echo "OVERWRITING database \"$DB_NAME\": everything in its public schema is replaced"
   # Dropped rather than left to the dump's --clean, which would keep tables the dump predates
-  printf '%s\n' "SELECT set_config('restore.outside', ($outside_query)::text, true);" \
-    'DROP SCHEMA IF EXISTS public CASCADE;' \
-    "DO \$check\$ BEGIN
-       IF ($outside_query)::text <> current_setting('restore.outside') THEN
-         RAISE EXCEPTION 'something in another schema depends on the public schema and would be lost; remove it first';
+  printf '%s\n' "DO \$check\$ BEGIN
+       IF ($others_query) IS NOT NULL THEN
+         RAISE EXCEPTION 'the database also has other schemas (%), which this could damage; restore into a new, empty database and switch to it', ($others_query);
        END IF;
-     END \$check\$;" \
+     END \$check\$;" 'DROP SCHEMA IF EXISTS public CASCADE;' \
     'CREATE SCHEMA public;' 'GRANT USAGE ON SCHEMA public TO PUBLIC;' >> "$work/restore.sql"
 else
   echo "Restoring into empty database \"$DB_NAME\""

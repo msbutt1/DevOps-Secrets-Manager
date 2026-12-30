@@ -156,7 +156,7 @@ ok "--force replaces the database, including tables the dump does not have"
 
 sql "$dst" "CREATE SCHEMA reports; CREATE VIEW reports.people AS SELECT id FROM users"
 refuses env DB_NAME="$dst" "$root/scripts/restore.sh" --force "$dump"
-grep -q 'depends on the public schema' refused.log || fail "expected a refusal because of another schema"
+grep -q 'also has other schemas (reports)' refused.log || fail "expected a refusal because of another schema"
 [ "$(sql "$dst" "SELECT to_regclass('reports.people') IS NOT NULL")" = "t" ] || fail "a view in another schema was lost"
 sql "$dst" "DROP SCHEMA reports CASCADE"
 ok "--force does not reach into other schemas"
@@ -193,10 +193,11 @@ wait "$other"
 [ "$(find "$BACKUP_DIR" -name '*.sql.gz' | wc -l | tr -d ' ')" = "3" ] || fail "a simultaneous backup was lost"
 ok "two backups at once are both kept"
 
+touch -d '2020-01-01' "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz" "$BACKUP_DIR/$src-other-20200101T000000Z.sql.gz.sha256"
 sleep 1
 KEEP=1 DB_NAME="$src" "$root/scripts/backup.sh"
 left="$(ls "$BACKUP_DIR" | wc -l | tr -d ' ')"
-[ "$left" = "2" ] && [ ! -e "$dump.sha256" ] || fail "old dump or checksum not removed ($left files)"
-ok "old dumps are removed with their checksums"
+[ "$left" = "4" ] && [ ! -e "$dump.sha256" ] || fail "old dump or checksum not removed ($left files)"
+ok "old dumps are removed with their checksums, and those of other databases kept"
 
 echo "All backup and restore checks passed."
