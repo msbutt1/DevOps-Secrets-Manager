@@ -47,6 +47,13 @@ Only the latest release receives security fixes.
   and after 5 consecutive failures the account backs off exponentially from 1 minute up to
   60 minutes. Registration, verification, refresh, reveal, invite lookup and service token reads
   are rate limited too, and responses include `Retry-After`.
+- **A stolen password, for accounts with two-factor login.** Logging in also needs a code from
+  an authenticator app (TOTP, RFC 6238) or one of ten single-use recovery codes. Each code works
+  once. Wrong codes count towards the same lockout as wrong passwords, the count is cleared only
+  after the code is accepted, and one account's codes are checked one at a time, so parallel
+  requests get no extra guesses. The TOTP secret is encrypted with the master key; recovery
+  codes are stored only as hashes. Resetting the password does not turn it off, and service
+  tokens are not affected.
 - **Token theft from the browser.** Access tokens live only in memory for 15 minutes. The
   refresh token is an `HttpOnly`, `SameSite=Strict` cookie (`Secure` and `__Host-` prefixed
   outside development) that scripts cannot read. The web app ships a strict Content Security
@@ -67,7 +74,7 @@ Only the latest release receives security fixes.
   signs out all the others, and a password reset signs out every session; their refresh tokens are revoked and their access tokens expire within
   15 minutes.
 - **Unaudited access.** Reveals, exports, membership and role changes, key rotations, logins,
-  lockouts, password changes and session sign-outs are written to the audit log with the actor,
+  lockouts, password changes, two-factor changes and session sign-outs are written to the audit log with the actor,
   target, IP address and user agent.
 
 ### Not protected against
@@ -91,7 +98,10 @@ Only the latest release receives security fixes.
 
 ### Known limitations
 
-- There is no multi-factor authentication or single sign-on.
+- Two-factor login is per person and optional; an organization cannot require it. There are no
+  passkeys or hardware keys, and no single sign-on.
+- An authenticator code can be phished: a page that imitates the login can pass the code on
+  within its 30 seconds.
 - Keys come from environment variables; there is no integration with a cloud KMS or HSM.
 
 ## Operating securely

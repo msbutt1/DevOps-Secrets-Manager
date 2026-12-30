@@ -19,7 +19,7 @@ Plain and specific. Name the thing and what happens to it. Say what is not prote
 - Not independently audited. One maintainer.
 - The audit log records access; it is not tamper-evident against someone who can write to the database.
 - Names, descriptions and labels are not encrypted.
-- There is no multi-factor authentication or single sign-on.
+- Two-factor login is optional and cannot be required. There is no single sign-on.
 
 ## Modes
 - Console: operate. Density, scanning and keyboard come first.

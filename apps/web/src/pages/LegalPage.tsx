@@ -61,8 +61,7 @@ export const LegalPage = () => {
                 Secret values are encrypted, but the person who runs this service holds the master
                 key and can decrypt anything stored here. Names, descriptions and labels are not
                 encrypted at all. This is a personal project on free hosting, with no backup
-                guarantee and no multi-factor authentication. Do not store anything whose loss or
-                disclosure would genuinely hurt you.
+                guarantee. Do not store anything whose loss or disclosure would genuinely hurt you.
               </p>
             </div>
           </Panel>
@@ -79,7 +78,9 @@ export const LegalPage = () => {
             <ul className="list-disc pl-5 space-y-1">
               <li>
                 <strong>Your account:</strong> email address, the display name you choose, and a
-                bcrypt hash of your password. The password itself is never stored.
+                bcrypt hash of your password. The password itself is never stored. If you turn on
+                two-factor login, also its secret, encrypted with the master key, and hashes of your
+                recovery codes.
               </li>
               <li>
                 <strong>Secret values:</strong> encrypted with AES-256-GCM using a key unique to
@@ -147,7 +148,9 @@ export const LegalPage = () => {
 
           <Section id="limits" title="What this does not provide">
             <ul className="list-disc pl-5 space-y-1">
-              <li>No multi-factor authentication and no single sign-on.</li>
+              <li>
+                No single sign-on. Two-factor login is available, but it is up to you to turn it on.
+              </li>
               <li>No uptime guarantee. It runs on free hosting and may be slow, down or gone.</li>
               <li>
                 No guarantee your data survives. Keep your own copy of anything you cannot lose.

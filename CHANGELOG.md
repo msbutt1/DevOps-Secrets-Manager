@@ -8,6 +8,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **Two-factor login** with an authenticator app (TOTP): turn it on under Settings with a QR code
+  drawn in the browser, keep ten single-use recovery codes, and enter a code at login in the web
+  app or `secrets login` (`--code` or `SECRETS_MFA_CODE`). Wrong codes count towards the account
+  lockout. `keys disable-mfa <email>` helps someone who lost their device and codes;
+  `keys rotate-kek` and `keys status` cover the encrypted secrets. Migration 000022
 - **Keys by environment** on a vault's page: one column per key, so a key that is missing from an
   environment shows as a gap, and choosing the gap starts adding it
 - The public front page opens with the break-in picker, shows a working health map with example

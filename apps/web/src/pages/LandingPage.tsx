@@ -57,7 +57,7 @@ const EXAMPLE = demoHealthMap();
 const LIMITS = [
   'It has not been independently audited, and one person maintains it.',
   'It is not zero-knowledge. Whoever controls the server can decrypt what it stores.',
-  'There is no multi-factor authentication or single sign-on yet.',
+  'Two-factor login is optional and cannot be required. There is no single sign-on.',
   'Names, descriptions and labels are not encrypted. Only values are.',
   'Someone who can write to the database can edit the audit log.',
   'If you lose the master key, the values are gone. Back it up apart from the database.',
