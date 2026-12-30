@@ -36,6 +36,15 @@ test.describe('the public front page, signed out', () => {
     await expect(answer('They get')).toHaveText(seen[1][0]);
   });
 
+  test('a scenario can be linked to', async ({ page }) => {
+    await page.getByRole('radio', { name: 'Hacked server' }).check({ force: true });
+    await expect(page).toHaveURL(/\?breakin=server$/);
+    await page.goto(`${url}/?breakin=token`);
+    await expect(page.getByRole('radio', { name: 'Leaked CI token' })).toBeChecked();
+    await page.goto(`${url}/?breakin=nonsense`);
+    await expect(page.getByRole('radio').first()).toBeChecked();
+  });
+
   test('has the Quick start, GitHub and Log in links', async ({ page }) => {
     const quickStart = page.getByRole('link', { name: 'Quick start' }).first();
     await expect(quickStart).toHaveAttribute('href', '#quick-start');

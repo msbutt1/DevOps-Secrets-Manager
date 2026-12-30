@@ -22,7 +22,7 @@ test('owner creates a vault and secret, reveals it and finds the reveal in the a
   await page.getByRole('button', { name: /Add First Environment/ }).click();
   await page.locator('#environment-name').fill('staging');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(page.getByRole('button', { name: /STAGING/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /staging/ })).toBeVisible();
 
   // Add a secret
   await page
@@ -37,7 +37,7 @@ test('owner creates a vault and secret, reveals it and finds the reveal in the a
   await expect(page.getByText(secretValue)).toHaveCount(0);
 
   // Reveal it
-  await row.getByTitle('Reveal').click();
+  await row.getByRole('button', { name: /^Reveal/ }).click();
   await page.getByRole('button', { name: 'Reveal Secret Value' }).click();
   await expect(page.getByText(secretValue)).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();

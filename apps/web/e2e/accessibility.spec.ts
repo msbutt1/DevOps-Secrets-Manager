@@ -51,6 +51,15 @@ test('the signed-in pages and dialogs have no accessibility violations', async (
   await page.getByRole('button', { name: 'Create Secret' }).click();
   expect(await violations(page), 'on the vault page').toEqual([]);
 
+  await page.getByRole('button', { name: 'Reveal API_KEY' }).click();
+  const reveal = page.getByRole('dialog', { name: 'Reveal API_KEY' });
+  expect.soft(await violations(page), 'in the reveal dialog').toEqual([]);
+  await reveal.getByRole('button', { name: 'Reveal Secret Value' }).click();
+  await expect(reveal.getByText('sk_a11y_value')).toBeVisible();
+  await page.waitForTimeout(700);
+  expect.soft(await violations(page), 'after revealing the value').toEqual([]);
+  await reveal.getByRole('button', { name: 'Close', exact: true }).click();
+
   await page.getByRole('button', { name: 'Rotate Key' }).click();
   const rotate = page.getByRole('dialog', { name: 'Rotate Vault Key' });
   expect.soft(await violations(page), 'in the rotate key dialog').toEqual([]);
@@ -77,6 +86,14 @@ test('the signed-in pages and dialogs have no accessibility violations', async (
 
   await page.getByRole('link', { name: 'Audit Log' }).first().click();
   expect(await violations(page), 'on the audit log').toEqual([]);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.getByRole('button', { name: /^secret\.revealed, API_KEY/ }).click();
+  const event = page.getByRole('dialog', { name: 'Event Details' });
+  await expect(event).toContainText('secret.revealed');
+  expect.soft(await violations(page), 'in the event dialog on a phone').toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(event).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 800 });
   await page.getByRole('link', { name: 'Settings' }).first().click();
   expect(await violations(page), 'on settings').toEqual([]);
   await page.getByRole('link', { name: 'Organization' }).first().click();

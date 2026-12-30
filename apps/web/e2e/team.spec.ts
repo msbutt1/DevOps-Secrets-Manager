@@ -50,7 +50,7 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
   await viewer.locator('#password').fill(PASSWORD);
   await viewer.locator('#confirmPassword').fill(PASSWORD);
   await viewer.getByRole('button', { name: 'Register' }).click();
-  await expect(viewer.getByRole('heading', { name: 'System Dashboard' })).toBeVisible();
+  await expect(viewer.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 
   // The link is single use
   const reuse = await viewerContext.newPage();
@@ -64,7 +64,7 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
   await owner.getByPlaceholder('user@company.com').fill(viewerEmail);
   await owner.locator('select').first().selectOption('viewer');
   await owner.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(owner.getByRole('cell', { name: new RegExp(viewerEmail) })).toBeVisible();
+  await expect(owner.getByRole('cell', { name: new RegExp(`^${viewerEmail}`) })).toBeVisible();
 
   // The viewer sees the secret's name but has no way to reveal it
   await openVault(viewer, vaultName);
