@@ -42,6 +42,18 @@ describe('SecretFormDialog', () => {
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ keyName: 'CACHE_URL' }));
   });
 
+  it('saves a new value for a secret that has already expired', () => {
+    const expired = { ...existing, expiresAt: '2020-01-31T00:00:00Z' };
+    render(<SecretFormDialog isOpen secret={expired} onClose={vi.fn()} onSave={vi.fn()} />);
+
+    const expiry = screen.getByLabelText<HTMLInputElement>('Expiration Date:');
+    expect(expiry).toHaveValue('2020-01-31');
+    // jsdom applies the same min and max rules that block a browser's submit
+    expect(expiry.form?.checkValidity()).toBe(true);
+    fireEvent.change(expiry, { target: { value: '2020-01-30' } });
+    expect(expiry.validity.rangeUnderflow).toBe(true);
+  });
+
   it('requires a key name and a value before creating', () => {
     const onSave = vi.fn();
     render(<SecretFormDialog isOpen onClose={vi.fn()} onSave={onSave} />);

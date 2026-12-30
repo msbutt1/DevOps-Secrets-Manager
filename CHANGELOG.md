@@ -30,6 +30,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A secret that had expired could not be given a new value without also changing its date
 - A failed export said nothing
 - **Export CSV** on the audit log exported only the page on screen; it now exports every match
 - A filter or search with no match claimed that there was no data

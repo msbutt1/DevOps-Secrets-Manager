@@ -102,6 +102,11 @@ export const SecretFormDialog = ({
 
   if (!isOpen) return null;
 
+  // An expired secret keeps its past date, or the browser would refuse to save a new value for it
+  const today = new Date().toISOString().split('T')[0];
+  const storedExpiry = secret?.expiresAt?.split('T')[0];
+  const earliestExpiry = storedExpiry && storedExpiry < today ? storedExpiry : today;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
@@ -240,7 +245,7 @@ export const SecretFormDialog = ({
                   value={expiresAt}
                   onChange={(e) => setExpiresAt(e.target.value)}
                   disabled={isSubmitting}
-                  min={new Date().toISOString().split('T')[0]}
+                  min={earliestExpiry}
                 />
                 <p className="text-win-small text-muted-foreground mt-1">
                   Secret expires on this date
