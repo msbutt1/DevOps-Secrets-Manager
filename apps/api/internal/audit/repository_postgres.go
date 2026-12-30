@@ -5,35 +5,37 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 )
 
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	keyring *crypto.Keyring
 }
 
 // NewPostgresRepository creates a new PostgreSQL-backed audit repository
-func NewPostgresRepository(pool *pgxpool.Pool) Repository {
+func NewPostgresRepository(pool *pgxpool.Pool, keyring *crypto.Keyring) Repository {
 	return &postgresRepository{
-		pool: pool,
+		pool:    pool,
+		keyring: keyring,
 	}
 }
 
-// Append inserts a new audit log entry into the database (append-only). When the entry names
-// a vault but no organization, the vault's organization is recorded.
-func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) error {
-	query := `
-		INSERT INTO audit_logs (
-			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
-			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id
-		)
-		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING id, timestamp
-	`
+// appendTimeout bounds one append, including the wait for the entries ahead of it.
+const appendTimeout = 10 * time.Second
 
+// Append inserts a new audit log entry at the end of the hash chain (append-only). When the
+// entry names a vault but no organization, the vault's organization is recorded.
+//
+// Appends are serialised on the chain record. A caller that gives up does not cancel one: what
+// it describes has already happened, and waiting for the chain must not lose the entry.
+func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) error {
 	// Convert metadata to JSONB
 	var metadataJSON []byte
 	var err error
@@ -44,9 +46,41 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 		}
 	}
 
-	err = r.pool.QueryRow(
-		ctx,
-		query,
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appendTimeout)
+	defer cancel()
+	if err := r.appendChained(ctx, entry, metadataJSON); err != nil {
+		return fmt.Errorf("failed to append audit log: %w", err)
+	}
+	return nil
+}
+
+func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntry, metadataJSON []byte) error {
+	// The insert takes a key share lock on the vault, which a data key rotation holds off. Wait
+	// for it before locking the chain, so that one busy vault does not hold up everyone else.
+	tx, chain, key, err := lockChain(ctx, r.pool, r.keyring, func(tx pgx.Tx) error {
+		if entry.VaultID == nil {
+			return nil
+		}
+		_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = $1 FOR KEY SHARE`, entry.VaultID)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	seq := chain.headSeq + 1
+	var row chainRow
+	var id uuid.UUID
+	var timestamp time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO audit_logs (
+			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
+			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
+			seq, prev_hash
+		)
+		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		RETURNING id, timestamp, `+chainColumns,
 		entry.ID,
 		entry.Timestamp,
 		nullableUser(entry.UserID),
@@ -61,12 +95,25 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 		entry.UserAgent,
 		metadataJSON,
 		entry.ServiceTokenID,
-	).Scan(&entry.ID, &entry.Timestamp)
-
+		seq,
+		chain.headHash,
+	).Scan(append([]any{&id, &timestamp}, row.targets()...)...)
 	if err != nil {
-		return fmt.Errorf("failed to append audit log: %w", err)
+		return err
 	}
 
+	sum := rowMAC(key, row.fields)
+	_, err = tx.Exec(ctx, `
+		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
+		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
+	`, id, sum, seq, headMAC(key, seq, sum))
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	entry.ID, entry.Timestamp = id, timestamp
 	return nil
 }
 

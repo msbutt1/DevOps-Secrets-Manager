@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/app"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/config"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/email"
@@ -68,6 +69,12 @@ func main() {
 
 	if err := keys.CheckKeyring(ctx, pool, keyring); err != nil {
 		fatal("Refusing to start: some vaults cannot be decrypted with the configured master keys", slog.Any("error", err))
+	}
+
+	// Seal the entries written before the audit log was chained. A log that has been interfered
+	// with is reported loudly but does not stop the server.
+	if err := audit.EnsureChain(ctx, pool, keyring); err != nil {
+		logger.Error("Audit log chain is not usable; new audit entries will not be recorded", slog.Any("error", err))
 	}
 
 	// Create email service
