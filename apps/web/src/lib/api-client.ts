@@ -7,6 +7,8 @@ import type {
   ChangePasswordRequest,
   ChangePasswordResponse,
   AuthTokens,
+  MfaSetup,
+  RecoveryCodes,
   User,
   Vault,
   VaultCreateRequest,
@@ -253,6 +255,24 @@ export const authApi = {
   },
 
   me: (): Promise<User> => apiFetch<User>('/auth/me'),
+
+  mfaSetup: (password: string): Promise<MfaSetup> =>
+    apiFetch<MfaSetup>('/auth/mfa/setup', { method: 'POST', body: JSON.stringify({ password }) }),
+
+  mfaEnable: (code: string): Promise<RecoveryCodes> =>
+    apiFetch<RecoveryCodes>('/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+
+  mfaDisable: (password: string, code: string): Promise<void> =>
+    apiFetch<void>('/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
+
+  mfaReplaceRecoveryCodes: (password: string, code: string): Promise<RecoveryCodes> =>
+    apiFetch<RecoveryCodes>('/auth/mfa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
 
   refresh: refreshAccessToken,
 
