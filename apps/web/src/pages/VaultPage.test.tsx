@@ -381,7 +381,12 @@ describe('VaultPage', () => {
     await screen.findByRole('button', { name: 'Try Again' });
     try {
       act(() => onlineManager.setOnline(false));
-      await act(async () => void client.refetchQueries({ queryKey: ['environments'] }));
+      await act(async () => {
+        void client.refetchQueries({ queryKey: ['environments'] });
+        // The page hears about the paused request in a later task
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(client.getQueryState(['environments', 'list', 'a'])?.fetchStatus).toBe('paused');
       expect(screen.queryByText(/This vault has no/)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Add First Environment/ })).toBeNull();
     } finally {
