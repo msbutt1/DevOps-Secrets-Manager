@@ -74,6 +74,11 @@ jobs:
         run: make test-web
       - name: Build
         run: make build-web
+      - name: Test the public site and demo in a browser
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:e2e:demo
+        working-directory: apps/web
 
   cli:
     name: CLI (Rust)

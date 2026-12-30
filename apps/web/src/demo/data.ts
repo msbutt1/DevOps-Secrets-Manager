@@ -79,20 +79,20 @@ export function createState() {
 
   const organization = {
     id: newId(),
-    name: "Salaar Butt's Organization",
+    name: "Alex Morgan's Organization",
     created_at: daysFromNow(-200),
     updated_at: daysFromNow(-200),
   };
 
   const person = (name: string, login: string, role: Role, joined: number, seen: number) => ({
     id: newId(),
-    email: `${login}@demo.dev`,
+    email: `${login}@demo.example`,
     name,
     org_role: role,
     joined_at: daysFromNow(-joined),
     last_login_at: daysFromNow(-seen),
   });
-  const me: Person = person('Salaar Butt', 'salaar', 'owner', 200, 0);
+  const me: Person = person('Alex Morgan', 'alex', 'owner', 200, 0);
   const priya: Person = person('Priya Raman', 'priya', 'admin', 180, 1);
   const marcus: Person = person('Marcus Chen', 'marcus', 'developer', 150, 3);
   const opsBot: Person = person('Ops Bot', 'ops-bot', 'viewer', 140, 120);

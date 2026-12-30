@@ -41,6 +41,7 @@ import type {
 } from '@/types/api';
 import { isProductionEnvironment } from '@/lib/environments';
 import { useDocumentTitle } from '@/hooks/use-document-title';
+import { DEMO_MODE } from '@/lib/site';
 
 const actionLabels = new Map<string, string>(AUDIT_ACTIONS.map((a) => [a.value, a.label]));
 
@@ -487,7 +488,9 @@ export const DashboardPage = () => {
               </div>
               <div className="flex justify-between">
                 <span>Encryption:</span>
-                <span className="font-semibold">AES-256-GCM envelope</span>
+                <span className="font-semibold">
+                  {DEMO_MODE ? 'none in the demo' : 'AES-256-GCM envelope'}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>Schema Version:</span>

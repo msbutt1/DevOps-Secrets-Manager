@@ -141,8 +141,8 @@ export const LegalPage = () => {
           <Section id="retention" title="Keeping and deleting your data">
             <p>
               Data is kept until you delete it. Deleting a secret removes its stored value and its
-              history. The audit record remains. Anyone with write access to the database can change
-              the audit log.
+              history. The audit record remains. Someone with write access to the database can still
+              change the audit log, but a check run by the operator shows that it was changed.
             </p>
             <p>
               <strong>There is no self-service account deletion yet.</strong> Email {CONTACT} and
