@@ -101,11 +101,6 @@ jobs:
   backup:
     name: Backup and restore
     runs-on: ubuntu-latest
-    env:
-      PGHOST: localhost
-      PGPORT: 5432
-      PGUSER: postgres
-      PGPASSWORD: postgres
     services:
       postgres:
         image: postgres:17.12-alpine
@@ -135,8 +130,18 @@ jobs:
           echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
       - name: Back up, restore, verify, and prove the failures fail
         run: ./scripts/test-backup-restore.sh
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: Upgrade from the last release, and go back
         run: ./scripts/test-upgrade.sh
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
       - name: The same scripts through Docker Compose
         run: |
           cp .env.example .env

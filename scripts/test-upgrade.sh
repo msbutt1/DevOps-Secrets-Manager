@@ -64,7 +64,8 @@ stop_all() {
 
 # post <url> <token> <json>: prints the body, and fails unless the status is 2xx
 post() { curl -fsS -X POST "$1" -H "Authorization: Bearer $2" -H 'Content-Type: application/json' -d "$3"; }
-field() { sed -E "s/.*\"$1\":\"([^\"]*)\".*/\1/"; }
+field() { sed -nE "s/.*\"$1\":\"([^\"]*)\".*/\1/p"; }
+refresh() { post "$new_url/auth/refresh" "" "{\"refresh_token\":\"$1\"}" | field refresh_token; }
 login() { post "$1/auth/login" "" "{\"email\":\"$2\",\"password\":\"$password\"}"; }
 # Every value of every environment, as the owner sees them through the given API
 values() {
@@ -77,7 +78,10 @@ values() {
 owner=salaar@demo.dev
 member=priya@demo.dev
 
-tag="${1:-$(git -C "$root" describe --tags --abbrev=0 --match 'v*' HEAD)}"
+# From the parent commit: when a release is being tagged, HEAD has that release's own tag
+tag="${1:-$(git -C "$root" describe --tags --abbrev=0 --match 'v*' HEAD^)}"
+[ "$(git -C "$root" rev-parse "$tag^{commit}")" != "$(git -C "$root" rev-parse HEAD)" ] ||
+  fail "$tag is this commit, so there would be nothing to upgrade"
 echo "Building $tag and this checkout"
 mkdir "$work/old"
 git -C "$root" archive "$tag" go.mod go.sum apps/api | tar -x -C "$work/old"
@@ -90,7 +94,7 @@ new_db "$live"
 new_db "$back"
 # Run the binaries away from apps/api so no local .env or config file is picked up
 cd "$work"
-unset DATABASE_URL MASTER_KEK_VERSION MASTER_KEK_PREVIOUS SMTP_HOST
+unset DATABASE_URL SEED_DATABASE_URL SEED_API_URL SEED_PASSWORD MASTER_KEK_VERSION MASTER_KEK_PREVIOUS SMTP_HOST
 MASTER_KEK="$(openssl rand -hex 32)"
 APP_JWT_SECRET="$(openssl rand -hex 32)"
 export MASTER_KEK APP_JWT_SECRET APP_ENV=development APP_SERVER_HOST=127.0.0.1
@@ -111,8 +115,7 @@ start new "$live"
 values "$new_url" "$live" > after.txt
 diff before.txt after.txt || fail "the upgrade changed a value"
 ok "every secret has the same value after the upgrade"
-session="$(post "$new_url/auth/refresh" "" "{\"refresh_token\":\"$session\"}" | field refresh_token)"
-[ -n "$session" ] || fail "no session after the upgrade"
+session="$(refresh "$session")" && session="$(refresh "$session")" && [ -n "$session" ] || fail "no session after the upgrade"
 ok "a session from before the upgrade goes on"
 keys verify-data > /dev/null || fail "verify-data"
 keys verify-audit > audit.log || { cat audit.log >&2; fail "the audit log does not verify after the upgrade"; }
@@ -127,6 +130,9 @@ if login "$old_url" "$member" > refused.txt 2>&1; then
   # A release that knows two-factor login asks for a code instead, and that is an error as well
   fail "the old version let an account with two-factor login in with a password"
 fi
+# Refused for that reason, and not because nobody can log in: 401 asks for the code
+grep -Eq 'error: (500|401)' refused.txt || { cat refused.txt >&2; fail "refused, but not by the two-factor check"; }
+login "$old_url" "$owner" > /dev/null || fail "an account without two-factor login cannot log in either"
 ok "$tag cannot skip two-factor login"
 stop_all
 
