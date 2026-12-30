@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import {
@@ -372,6 +372,21 @@ describe('VaultPage', () => {
     await screen.findByRole('button', { name: 'Try Again' });
     // What returning to the tab or reconnecting does
     await act(() => client.refetchQueries({ queryKey: ['environments'] }));
+    expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
+  });
+
+  it('keeps the link while the connection is down', async () => {
+    vi.mocked(environmentsApi.list).mockRejectedValueOnce(new Error('Down'));
+    const client = show('/vaults/a?env=production&q=CHARLIE');
+    await screen.findByRole('button', { name: 'Try Again' });
+    try {
+      act(() => onlineManager.setOnline(false));
+      await act(async () => void client.refetchQueries({ queryKey: ['environments'] }));
+      expect(screen.queryByText(/This vault has no/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Add First Environment/ })).toBeNull();
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
     expect(await screen.findByText('CHARLIE', { selector: 'div' })).toBeInTheDocument();
   });
 

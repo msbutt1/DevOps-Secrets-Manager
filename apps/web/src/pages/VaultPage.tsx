@@ -176,7 +176,9 @@ const VaultView = ({ id }: { id: string }) => {
   // Fetch environments for this vault
   const {
     data: environments = [],
-    isLoading: envsLoading,
+    // Not isLoading, which is false while a first request waits for the connection
+    isPending: envsLoading,
+    isSuccess: envsLoaded,
     error: envsError,
     refetch: refetchEnvs,
     isFetching: refetchingEnvs,
@@ -197,7 +199,7 @@ const VaultView = ({ id }: { id: string }) => {
   const [linkTry, setLinkTry] = useState(0);
   const [failedLink, setFailedLink] = useState<string | null>(null);
   // After a failure, any later success counts: the list also refreshes by itself on reconnecting
-  const recovered = failedLink === link && !envsError && !refetchingEnvs;
+  const recovered = failedLink === link && envsLoaded && !refetchingEnvs;
   const linkPending = !!wantedEnv && checkedLink !== link && !recovered;
   useEffect(() => {
     if (!wantedEnv) return;
