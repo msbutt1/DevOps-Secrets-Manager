@@ -164,15 +164,20 @@ func (c *chainRecord) headValid(key []byte) bool {
 }
 
 // preChain digests the entries written before the chain: those with no seq, prev_hash or hash.
-// stray counts entries that lack a seq but have one of the other two.
-func preChain(ctx context.Context, tx pgx.Tx, key []byte) (count, stray int64, digest []byte, err error) {
+// stray counts entries that lack a seq but have one of the other two. Entries whose id is a key of
+// except are left out of the digest and stored there.
+func preChain(ctx context.Context, tx pgx.Tx, key []byte, except map[string]*chainRow) (count, stray int64, digest []byte, err error) {
 	h := newMAC(key, domainPre)
 	err = eachRow(ctx, tx, `SELECT `+chainColumns+` FROM audit_logs WHERE seq IS NULL AND id > $1 ORDER BY audit_logs.id LIMIT $2`,
 		[]any{"00000000-0000-0000-0000-000000000000"},
 		func(row *chainRow) ([]any, bool) {
-			if row.hash != nil || row.fields[fieldPrevHash] != nil {
+			_, excepted := except[*row.fields[fieldID]]
+			switch {
+			case row.hash != nil || row.fields[fieldPrevHash] != nil:
 				stray++
-			} else {
+			case excepted:
+				except[*row.fields[fieldID]] = row
+			default:
 				writeFields(h, row.fields)
 				count++
 			}
@@ -250,7 +255,7 @@ func createChain(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyrin
 	if err != nil {
 		return err
 	}
-	count, _, digest, err := preChain(ctx, tx, key)
+	count, _, digest, err := preChain(ctx, tx, key, nil)
 	if err != nil {
 		return fmt.Errorf("seal existing audit entries: %w", err)
 	}

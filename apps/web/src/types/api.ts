@@ -138,6 +138,7 @@ export const AUDIT_ACTIONS = [
   { value: 'user.password_reset', label: 'Password Reset' },
   { value: 'secret.restored', label: 'Secret Restored' },
   { value: 'env.imported', label: 'Environment Imported' },
+  { value: 'audit.gap_accepted', label: 'Audit Gap Accepted' },
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]['value'];

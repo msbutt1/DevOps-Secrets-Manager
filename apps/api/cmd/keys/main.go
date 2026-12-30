@@ -4,6 +4,9 @@
 //	keys rotate-kek  re-wrap every data key with the current master key (MASTER_KEK)
 //	keys verify-audit [--expect-head SEQ:HASH]
 //	                 check the audit log's hash chain; exits 1 if it is broken
+//	keys accept-audit-gap [--yes N]
+//	                 list the entries an overlapping deploy wrote without a number, and with
+//	                 --yes N (the number listed) take them into the chain
 //
 // To rotate the master key: move the old key to MASTER_KEK_PREVIOUS as "1:<old hex key>",
 // set MASTER_KEK to a new key and MASTER_KEK_VERSION to 2, restart the API, run
@@ -16,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,16 +39,23 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: keys status | rotate-kek | verify-audit [--expect-head SEQ:HASH]"
+	const usage = "usage: keys status | rotate-kek | verify-audit [--expect-head SEQ:HASH] | accept-audit-gap [--yes N]"
 	var expect *audit.Head
+	var confirm int
 	switch {
-	case len(args) == 1 && (args[0] == "status" || args[0] == "rotate-kek" || args[0] == "verify-audit"):
+	case len(args) == 1 && (args[0] == "status" || args[0] == "rotate-kek" || args[0] == "verify-audit" || args[0] == "accept-audit-gap"):
 	case len(args) == 3 && args[0] == "verify-audit" && args[1] == "--expect-head":
 		head, err := audit.ParseHead(args[2])
 		if err != nil {
 			return err
 		}
 		expect = &head
+	case len(args) == 3 && args[0] == "accept-audit-gap" && args[1] == "--yes":
+		n, err := strconv.Atoi(args[2])
+		if err != nil || n < 1 {
+			return errors.New(usage)
+		}
+		confirm = n
 	default:
 		return errors.New(usage)
 	}
@@ -66,6 +77,9 @@ func run(args []string) error {
 
 	if args[0] == "verify-audit" {
 		return verifyAudit(ctx, pool, keyring, expect)
+	}
+	if args[0] == "accept-audit-gap" {
+		return acceptAuditGap(ctx, pool, keyring, confirm)
 	}
 
 	if args[0] == "rotate-kek" {
@@ -145,8 +159,37 @@ func verifyAudit(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyrin
 		}
 		return errors.New("the audit log does not verify")
 	}
+	gaps, err := audit.AcceptedGaps(ctx, pool)
+	if err != nil {
+		return err
+	}
+	for _, g := range gaps {
+		fmt.Printf("Accepted gap at seq %d on %s: the %d entries after it were vouched for by an operator\n",
+			g.Seq, g.Timestamp.UTC().Format(time.RFC3339), g.Count)
+	}
 	fmt.Printf("OK: %d chained entries verified\n", report.Entries)
 	fmt.Printf("Head: %s\n", report.Head)
 	fmt.Println("Note the head somewhere outside this database, and check it later with: keys verify-audit --expect-head <head>")
+	return nil
+}
+
+func acceptAuditGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, confirm int) error {
+	entries, err := audit.AcceptGap(ctx, pool, keyring, confirm)
+	for _, e := range entries {
+		fmt.Printf("  %s  %s  %s  %s\n", e.ID, e.Timestamp.UTC().Format(time.RFC3339Nano), e.Action, e.ResourceType)
+	}
+	switch {
+	case err != nil:
+		return err
+	case len(entries) == 0:
+		fmt.Println("Nothing to accept: no entries without a number have appeared since the chain began")
+	case confirm == 0:
+		fmt.Printf("\n%d entries have no number. An old API instance writing during a deploy causes this, but so does\n", len(entries))
+		fmt.Println("anyone inserting rows into the database: nothing proves who wrote them. Accepting them vouches for")
+		fmt.Println("them, adds them to the chain and leaves a permanent audit.gap_accepted entry. Nothing has changed.")
+		fmt.Printf("If they are what you expect, run: keys accept-audit-gap --yes %d\n", len(entries))
+	default:
+		fmt.Printf("Accepted %d entries. Run: keys verify-audit\n", len(entries))
+	}
 	return nil
 }

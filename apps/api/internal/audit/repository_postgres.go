@@ -70,10 +70,32 @@ func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntr
 	defer tx.Rollback(ctx)
 
 	seq := chain.headSeq + 1
+	id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadataJSON, seq, chain.headHash)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.Exec(ctx, `
+		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
+		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
+	`, id, sum, seq, headMAC(key, seq, sum))
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	entry.ID, entry.Timestamp = id, timestamp
+	return nil
+}
+
+// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
+// the caller to store: the entry is hashed as Postgres returns it.
+func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
 	var row chainRow
 	var id uuid.UUID
 	var timestamp time.Time
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO audit_logs (
 			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
 			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
@@ -96,25 +118,12 @@ func (r *postgresRepository) appendChained(ctx context.Context, entry *AuditEntr
 		metadataJSON,
 		entry.ServiceTokenID,
 		seq,
-		chain.headHash,
+		prev,
 	).Scan(append([]any{&id, &timestamp}, row.targets()...)...)
 	if err != nil {
-		return err
+		return uuid.Nil, time.Time{}, nil, err
 	}
-
-	sum := rowMAC(key, row.fields)
-	_, err = tx.Exec(ctx, `
-		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
-		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
-	`, id, sum, seq, headMAC(key, seq, sum))
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-	entry.ID, entry.Timestamp = id, timestamp
-	return nil
+	return id, timestamp, rowMAC(key, row.fields), nil
 }
 
 // Query returns one page of audit logs matching the filters, newest first, and the total
@@ -192,7 +201,9 @@ func (r *postgresRepository) Query(ctx context.Context, filters QueryFilters) ([
 	query := `
 		SELECT a.id, a.timestamp, a.user_id, a.service_token_id, a.organization_id, a.vault_id, a.environment_id, a.action,
 		       a.resource_type, a.resource_id, a.target_name, host(a.ip_address), a.user_agent, a.metadata,
-		       COALESCE(u.email, 'token:' || st.name, 'deleted token'), v.name, e.name` + from + where + " ORDER BY a.timestamp DESC, a.id"
+		       COALESCE(u.email, 'token:' || st.name,
+		           CASE WHEN a.action = '` + ActionAuditGapAccepted + `' THEN 'server operator' ELSE 'deleted token' END),
+		       v.name, e.name` + from + where + " ORDER BY a.timestamp DESC, a.id"
 	if filters.Limit > 0 {
 		query += " LIMIT " + arg(filters.Limit)
 	}

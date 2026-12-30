@@ -109,11 +109,11 @@ func Verify(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, ex
 		report.Started = time.Unix(unix, 0).UTC()
 	}
 
-	count, stray, digest, err := preChain(ctx, tx, key)
+	count, stray, digest, err := preChain(ctx, tx, key, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read entries from before the chain: %w", err)
 	}
-	report.Sealed = count
+	report.Sealed = chain.preCount
 
 	if err := verifyEntries(ctx, tx, key, chain, expect, report); err != nil {
 		return nil, fmt.Errorf("read audit entries: %w", err)

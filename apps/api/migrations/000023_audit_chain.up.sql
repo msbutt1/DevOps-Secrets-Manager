@@ -7,6 +7,11 @@ ALTER TABLE audit_logs ADD COLUMN prev_hash BYTEA;
 ALTER TABLE audit_logs ADD COLUMN hash BYTEA;
 CREATE UNIQUE INDEX idx_audit_logs_seq ON audit_logs(seq);
 
+-- "keys accept-audit-gap" is run by whoever operates the server, who is not a user
+ALTER TABLE audit_logs DROP CONSTRAINT audit_logs_actor_present;
+ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_actor_present
+    CHECK (user_id IS NOT NULL OR service_token_id IS NOT NULL OR action = 'audit.gap_accepted');
+
 -- One row: the chain's key (wrapped by the master key), what it sealed when it began, and the
 -- newest entry, so that removing entries from the end is noticed.
 CREATE TABLE audit_chain (

@@ -43,6 +43,9 @@ const (
 	ActionTokenRevoked         = "token.revoked"
 	// ActionEnvExported records reading every value in an environment at once (service tokens).
 	ActionEnvExported = "env.exported"
+	// ActionAuditGapAccepted records an operator taking unnumbered entries into the chain
+	// (keys accept-audit-gap). It has no actor.
+	ActionAuditGapAccepted = "audit.gap_accepted"
 )
 
 // Actions lists every action the API records.
@@ -78,6 +81,7 @@ var Actions = []string{
 	ActionPasswordReset,
 	ActionSecretRestored,
 	ActionEnvImported,
+	ActionAuditGapAccepted,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID
