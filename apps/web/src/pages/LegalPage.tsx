@@ -121,6 +121,11 @@ export const LegalPage = () => {
               and password reset email, so it sees the recipient address. Each has its own terms and
               its own jurisdiction.
             </p>
+            <p>
+              When error reporting is turned on, <strong>Sentry</strong> receives a technical report
+              if something crashes: the kind of error, which screen or request it happened in, and
+              where in the program. It never contains secret values, names, email or IP addresses.
+            </p>
           </Section>
 
           <Section id="cookies" title="Cookies and tracking">
