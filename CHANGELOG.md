@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+Two-factor login, an audit log that shows tampering, tested backups, ready-made release packages and
+a demo that needs no server.
+
 ### Added
 
 - **In-browser demo**: a public build serves the whole console under `/demo` on made-up data held
