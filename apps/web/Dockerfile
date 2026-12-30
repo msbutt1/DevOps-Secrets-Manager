@@ -28,7 +28,7 @@ ENV VITE_SITE_URL=${VITE_SITE_URL}
 RUN npm run build
 
 # Stage 2: Serve with Nginx
-FROM nginx:1.30.9-alpine
+FROM nginx:1.31.0-alpine
 
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
