@@ -7,7 +7,7 @@ import {
   onAuthChange,
   isAuthenticated as checkAuth,
   clearTokens,
-  isTemporary,
+  isSessionOver,
 } from '@/lib/api-client';
 
 /** How long to wait before asking a server that did not answer again; the last one repeats. */
@@ -80,10 +80,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
       } catch (err) {
         const refused =
           err instanceof SessionEndedError ||
-          // Any other code means that the API itself answered
-          (err instanceof ApiRequestError &&
-            !isTemporary(err.status) &&
-            !['unknown_error', 'unavailable'].includes(err.code));
+          (err instanceof ApiRequestError && isSessionOver(err.status, err.code));
         if (refused) {
           clearTokens();
         } else {

@@ -176,9 +176,14 @@ const postRefresh = () =>
     body: '{}',
   });
 
-/** Whether an answer says nothing about the request itself: a timeout, a limit or a failure. */
-export const isTemporary = (status: number) =>
-  status === 408 || status === 425 || status === 429 || status >= 500;
+/**
+ * Whether the API itself says that the session is over. Any other refusal may come from something
+ * in front of the API, and says nothing about the session.
+ */
+export const isSessionOver = (status: number, code?: string) =>
+  (status === 401 &&
+    ['invalid_token', 'token_expired', 'token_revoked', 'unauthorized'].includes(code ?? '')) ||
+  (status === 404 && code === 'user_not_found');
 
 /** The refresh cookie is missing, expired or revoked. */
 export class SessionEndedError extends Error {
@@ -202,20 +207,16 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       await new Promise((resolve) => setTimeout(resolve, 200));
       response = await postRefresh();
     }
-    // The API names the reason it refuses a session. An answer without one comes from something in
-    // front of the API, and says nothing about the session.
-    const reason = response.ok
-      ? undefined
-      : ((await response.json().catch(() => ({}))) as Partial<ApiError>).error;
-    if (!response.ok && (isTemporary(response.status) || !reason)) {
+    if (!response.ok) {
+      const { error } = (await response.json().catch(() => ({}))) as Partial<ApiError>;
+      if (isSessionOver(response.status, error)) {
+        throw new SessionEndedError();
+      }
       throw new ApiRequestError(
         'The server is busy or restarting. Try again in a moment.',
         'unavailable',
         response.status,
       );
-    }
-    if (!response.ok) {
-      throw new SessionEndedError();
     }
     const tokens = toCamelCase<AuthTokens>(await response.json());
     setTokens(tokens);
@@ -288,7 +289,8 @@ export const authApi = {
     }
   },
 
-  me: (): Promise<User> => apiFetch<User>('/auth/me'),
+  // Reading can safely be given up and tried again
+  me: (): Promise<User> => apiFetch<User>('/auth/me', { signal: AbortSignal.timeout(15_000) }),
 
   mfaSetup: (password: string): Promise<MfaSetup> =>
     apiFetch<MfaSetup>('/auth/mfa/setup', { method: 'POST', body: JSON.stringify({ password }) }),

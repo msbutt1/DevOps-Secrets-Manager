@@ -44,6 +44,7 @@ describe('restoring the session on page load', () => {
   it.each([
     ['is rate limiting', async () => json(429, {})],
     ['is not reached by the proxy', async () => json(404, {})],
+    ['is under maintenance', async () => json(403, { error: 'maintenance', message: 'x' })],
     ['is restarting', async () => json(503, {})],
     ['cannot be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
   ])('waits instead of asking for a login when the server %s', async (_, answer) => {
