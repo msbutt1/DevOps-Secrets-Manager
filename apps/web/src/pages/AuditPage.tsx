@@ -58,6 +58,9 @@ const actionColors: Record<string, string> = {
   'vault.created': 'text-success',
   'env.created': 'text-success',
   'login.success': 'text-info',
+  'user.mfa_disabled': 'text-warning',
+  'user.mfa_recovery_used': 'text-warning',
+  'user.mfa_enabled': 'text-success',
 };
 
 const actionIcons: Record<string, string> = {
@@ -92,6 +95,10 @@ const actionIcons: Record<string, string> = {
   'org.member_role_changed': 'ROLE',
   'org.member_removed': 'REMOVE',
   'login.locked': 'LOCKED',
+  'user.mfa_enabled': '2FA ON',
+  'user.mfa_disabled': '2FA OFF',
+  'user.mfa_recovery_used': 'RECOVERY',
+  'user.mfa_recovery_codes_replaced': 'RECOVERY',
 };
 
 const AuditIcon = NAV_ITEMS.find((item) => item.path === '/audit')!.icon;

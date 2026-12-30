@@ -43,6 +43,11 @@ const (
 	ActionTokenRevoked         = "token.revoked"
 	// ActionEnvExported records reading every value in an environment at once (service tokens).
 	ActionEnvExported = "env.exported"
+
+	ActionMFAEnabled               = "user.mfa_enabled"
+	ActionMFADisabled              = "user.mfa_disabled"
+	ActionMFARecoveryUsed          = "user.mfa_recovery_used"
+	ActionMFARecoveryCodesReplaced = "user.mfa_recovery_codes_replaced"
 )
 
 // Actions lists every action the API records.
@@ -78,6 +83,10 @@ var Actions = []string{
 	ActionPasswordReset,
 	ActionSecretRestored,
 	ActionEnvImported,
+	ActionMFAEnabled,
+	ActionMFADisabled,
+	ActionMFARecoveryUsed,
+	ActionMFARecoveryCodesReplaced,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID

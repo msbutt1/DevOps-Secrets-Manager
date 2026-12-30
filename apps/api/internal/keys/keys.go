@@ -36,10 +36,14 @@ func VersionCounts(ctx context.Context, pool *pgxpool.Pool) (map[int]int, error)
 	return result, nil
 }
 
-// CheckKeyring fails when some vault's data key was wrapped with a version the keyring lacks,
-// which would make those vaults unreadable.
+// CheckKeyring fails when some vault's data key or some two-factor secret was wrapped with a
+// version the keyring lacks, which would make those vaults unreadable or lock those people out.
 func CheckKeyring(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring) error {
 	counts, err := VersionCounts(ctx, pool)
+	if err != nil {
+		return err
+	}
+	mfaCounts, err := MFAVersionCounts(ctx, pool)
 	if err != nil {
 		return err
 	}
@@ -47,6 +51,11 @@ func CheckKeyring(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyri
 	for version, n := range counts {
 		if !keyring.Has(version) {
 			missing = append(missing, fmt.Sprintf("version %d (%d vaults)", version, n))
+		}
+	}
+	for version, n := range mfaCounts {
+		if !keyring.Has(version) {
+			missing = append(missing, fmt.Sprintf("version %d (%d two-factor secrets)", version, n))
 		}
 	}
 	if len(missing) > 0 {
@@ -60,12 +69,16 @@ func CheckKeyring(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyri
 type RotationResult struct {
 	Rewrapped int
 	Current   int
+	// MFASecrets is how many two-factor secrets were re-encrypted.
+	MFASecrets int
 }
 
-// RotateKEK re-wraps every vault data key that is not yet under the current master key. Each
+// RotateKEK re-wraps every vault data key and two-factor secret that is not yet under the current
+// master key. Each
 // vault is handled in its own short transaction holding the vault row lock, so the API can keep
 // serving requests, and a run that stops part-way can simply be repeated. The data keys
-// themselves do not change, so secret values are not re-encrypted.
+// themselves do not change, so secret values are not re-encrypted. Two-factor secrets are
+// sealed with the master key directly, so they are.
 func RotateKEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring) (RotationResult, error) {
 	result := RotationResult{Current: keyring.CurrentVersion()}
 
@@ -87,7 +100,8 @@ func RotateKEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring)
 			result.Rewrapped++
 		}
 	}
-	return result, nil
+	result.MFASecrets, err = rotateMFASecrets(ctx, pool, keyring)
+	return result, err
 }
 
 func rewrapVault(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, id uuid.UUID) (bool, error) {

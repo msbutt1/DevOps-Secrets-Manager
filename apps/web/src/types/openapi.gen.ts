@@ -142,6 +142,11 @@ export interface paths {
      * @description Returns an access token and a refresh token. With `use_cookie: true` (the web app) the
      *     refresh token is set as an `HttpOnly`, `SameSite=Strict` cookie (`__Host-dsm_refresh`, or
      *     `dsm_refresh` in development) and left out of the body, so page scripts cannot read it.
+     *
+     *     Accounts with two-factor login answer a correct email and password with `401 mfa_required`
+     *     and no tokens; send the request again with `code`. A wrong code counts towards the account
+     *     lockout exactly like a wrong password. `mfa_required` is only returned after a correct
+     *     password.
      */
     post: operations['login'];
     delete?: never;
@@ -291,6 +296,93 @@ export interface paths {
      * @description Revokes every session of the caller except the current one. Audited as `user.sessions_revoked`.
      */
     post: operations['revokeOtherSessions'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/auth/mfa/setup': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start two-factor setup
+     * @description Returns a new TOTP secret (RFC 6238, SHA-1, 6 digits, 30 s) for an authenticator app.
+     *     Two-factor login stays off until `/auth/mfa/enable` confirms it. Calling this again
+     *     replaces an unconfirmed secret.
+     */
+    post: operations['setupMfa'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/auth/mfa/enable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Turn on two-factor login
+     * @description Confirms the pending secret with a code from it. Returns ten single-use recovery codes,
+     *     which are never shown again, and signs out every other session. Audited as
+     *     `user.mfa_enabled`.
+     */
+    post: operations['enableMfa'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/auth/mfa/disable': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Turn off two-factor login
+     * @description Needs the current password and an authenticator code or a recovery code. Audited as
+     *     `user.mfa_disabled` (and `user.mfa_recovery_used` when a recovery code was used).
+     */
+    post: operations['disableMfa'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/auth/mfa/recovery-codes': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Replace recovery codes
+     * @description Needs the current password and an authenticator code (a recovery code is not accepted).
+     *     Every earlier recovery code stops working. Audited as
+     *     `user.mfa_recovery_codes_replaced`.
+     */
+    post: operations['replaceMfaRecoveryCodes'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1129,6 +1221,8 @@ export interface components {
       password: string;
       /** @description Set the refresh token as an HttpOnly cookie instead of returning it (default false) */
       use_cookie?: boolean;
+      /** @description Two-factor or recovery code, for accounts that answer `mfa_required` */
+      code?: string;
     };
     RefreshRequest: {
       /** @description Omit to use the refresh cookie */
@@ -1190,6 +1284,31 @@ export interface components {
       /** Format: date-time */
       created_at: string;
       organizations: components['schemas']['UserOrganization'][];
+      /** @description Whether logging in also needs a two-factor code */
+      mfa_enabled?: boolean;
+    };
+    MfaSetupRequest: {
+      /** Format: password */
+      password: string;
+    };
+    MfaEnableRequest: {
+      /** @description Six-digit code from the authenticator app */
+      code: string;
+    };
+    MfaConfirmRequest: {
+      /** Format: password */
+      password: string;
+      /** @description Authenticator code; turning two-factor off also accepts a recovery code */
+      code: string;
+    };
+    MfaSetup: {
+      /** @description Base32, for typing into the authenticator app */
+      secret: string;
+      /** @description The same secret as an otpauth URI, for a QR code */
+      otpauth_uri: string;
+    };
+    RecoveryCodes: {
+      recovery_codes: string[];
     };
     Organization: {
       /** Format: uuid */
@@ -1573,7 +1692,11 @@ export interface components {
       | 'user.sessions_revoked'
       | 'user.password_reset'
       | 'secret.restored'
-      | 'env.imported';
+      | 'env.imported'
+      | 'user.mfa_enabled'
+      | 'user.mfa_disabled'
+      | 'user.mfa_recovery_used'
+      | 'user.mfa_recovery_codes_replaced';
     AuditEvent: {
       /** Format: uuid */
       id: string;
@@ -1982,7 +2105,10 @@ export interface operations {
         };
       };
       400: components['responses']['BadRequest'];
-      /** @description Wrong email or password (`invalid_credentials`) */
+      /**
+       * @description Wrong email or password (`invalid_credentials`), a two-factor code is needed
+       *     (`mfa_required`), or the code is wrong or already used (`invalid_mfa_code`)
+       */
       401: {
         headers: {
           [name: string]: unknown;
@@ -2201,6 +2327,188 @@ export interface operations {
         };
       };
       401: components['responses']['Unauthorized'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  setupMfa: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MfaSetupRequest'];
+      };
+    };
+    responses: {
+      /** @description The pending secret */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MfaSetup'];
+        };
+      };
+      /** @description Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Already on (`mfa_already_enabled`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  enableMfa: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MfaEnableRequest'];
+      };
+    };
+    responses: {
+      /** @description Two-factor login is on */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RecoveryCodes'];
+        };
+      };
+      /** @description Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Already on (`mfa_already_enabled`) or setup not started (`mfa_not_pending`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  disableMfa: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MfaConfirmRequest'];
+      };
+    };
+    responses: {
+      /** @description Two-factor login is off */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Not on (`mfa_not_enabled`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
+      500: components['responses']['InternalError'];
+    };
+  };
+  replaceMfaRecoveryCodes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MfaConfirmRequest'];
+      };
+    };
+    responses: {
+      /** @description The new codes */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RecoveryCodes'];
+        };
+      };
+      /** @description Missing fields, a wrong current password (`invalid_current_password`), or a wrong or used code (`invalid_mfa_code`) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      401: components['responses']['Unauthorized'];
+      /** @description Not on (`mfa_not_enabled`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
+      413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
     };
   };

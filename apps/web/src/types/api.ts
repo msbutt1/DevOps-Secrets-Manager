@@ -17,6 +17,8 @@ export type VerifyEmailResponse = Schema<'MessageResponse'>;
 export type ChangePasswordRequest = Schema<'ChangePasswordRequest'>;
 export type ChangePasswordResponse = Schema<'MessageResponse'>;
 export type AuthTokens = Schema<'AuthTokens'>;
+export type MfaSetup = Schema<'MfaSetup'>;
+export type RecoveryCodes = Schema<'RecoveryCodes'>;
 export type User = Schema<'UserProfile'>;
 export type UserOrganization = Schema<'UserOrganization'>;
 export type OrganizationRole = Schema<'Role'>;
@@ -138,6 +140,10 @@ export const AUDIT_ACTIONS = [
   { value: 'user.password_reset', label: 'Password Reset' },
   { value: 'secret.restored', label: 'Secret Restored' },
   { value: 'env.imported', label: 'Environment Imported' },
+  { value: 'user.mfa_enabled', label: 'Two-Factor Turned On' },
+  { value: 'user.mfa_disabled', label: 'Two-Factor Turned Off' },
+  { value: 'user.mfa_recovery_used', label: 'Recovery Code Used' },
+  { value: 'user.mfa_recovery_codes_replaced', label: 'Recovery Codes Replaced' },
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]['value'];
