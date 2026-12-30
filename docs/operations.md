@@ -5,16 +5,26 @@ Backups, monitoring and the demo setup. The deployment itself is in
 
 ## Backups
 
-`scripts/backup.sh` writes a compressed `pg_dump` and keeps the newest 14:
+`scripts/backup.sh` writes a compressed `pg_dump`, a SHA-256 checksum beside it
+(`<dump>.sha256`), and keeps the newest 14 of them:
 
 ```bash
 scripts/backup.sh                      # ~/.local/share/devops-secrets-manager/backups
 BACKUP_DIR=/srv/backups KEEP=30 scripts/backup.sh
 ```
 
-It reads the usual PostgreSQL variables (`PGHOST`, `PGPORT`, `PGUSER`, `DB_NAME`), writes the
-file with mode 600 and only replaces the previous file once the dump finishes, so an interrupted
-run cannot leave a half-written backup looking complete.
+It reads the usual PostgreSQL variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `DB_NAME`),
+writes the files with mode 600 and only gives a dump its final name once it finishes, so an
+interrupted run cannot leave a half-written backup looking complete. `pg_dump` must be at least
+as new as the server.
+
+With Docker Compose, add `--compose`. The dump is taken inside the `db` container, with that
+container's database and role, so the host needs no PostgreSQL tools. Run it from the directory
+with the Compose file, or set `COMPOSE_FILE`:
+
+```bash
+scripts/backup.sh --compose /srv/backups
+```
 
 Nightly with cron (03:15, log kept for the last run):
 
@@ -39,43 +49,66 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-With Docker Compose, dump from inside the database container:
-
-```bash
-docker compose exec -T db pg_dump --no-owner --clean --if-exists -U secrets_user secrets_db \
-  | gzip -9 > backup-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
-```
-
 **The dump holds ciphertext only.** Whoever holds both a dump and `MASTER_KEK` can read every
 secret, so keep them apart: the key in the platform's secret store, the dumps in storage that the
 API host cannot read. A backup without the key is useless to an attacker — and also useless to
 you, so write the key down somewhere safe (a password manager, a sealed envelope) before you
 need it.
 
+The checksum catches a damaged or half-copied file, so copy both files to wherever you keep
+backups. It is not a signature: someone who can rewrite a dump can rewrite its checksum too.
+
 ### Restoring
 
-Tested on this project: dump, drop, restore, then read a secret back through the API.
+`scripts/restore.sh` checks the dump before touching anything (checksum, gzip, and that the dump
+finished), says which database it is about to write to, and loads it in one transaction that
+stops at the first error. Either the whole dump is applied or nothing changes.
+
+It connects as `PGUSER` (default `secrets_user`) to `DB_NAME` (default `secrets_db`). Use **the
+role the API connects with**: a dump restored by a superuser leaves every table owned by that
+superuser, and the API then fails with `permission denied for table schema_migrations`. The
+script refuses a superuser on a database that another role owns.
+
+Into a new, empty database:
 
 ```bash
 createdb -h localhost -p 5432 -U postgres -O secrets_user secrets_db_restored
-gunzip -c backup-20260916T031500Z.sql.gz | psql -h localhost -p 5432 -U secrets_user secrets_db_restored
+PGPORT=5432 DB_NAME=secrets_db_restored scripts/restore.sh backup.sql.gz
 ```
 
-Restore **as the role the API connects with** (`secrets_user` above), not as a superuser. A dump
-restored by `postgres` leaves every table owned by `postgres`, and the API then fails at startup
-with `permission denied for table schema_migrations`. If that has already happened:
+Over an existing database. The script refuses one that holds anything unless you pass `--force`,
+which drops the `public` schema, with everything in it, and loads the dump in the same
+transaction. Stop the API first:
 
-```sql
-REASSIGN OWNED BY postgres TO secrets_user;
+```bash
+docker compose stop api web
+scripts/restore.sh --compose --force /srv/backups/secrets_db-20260916T031500Z.sql.gz
+docker compose run --rm --no-deps api ./keys verify-data
+docker compose up -d
 ```
 
-Then point the API at the restored database (`APP_DATABASE_NAME=secrets_db_restored`), check
-`/health` reports the expected `migration_version`, and reveal one secret to prove the values
-decrypt with the master key you still hold. Restore the key first if it also needs restoring:
-without it the data is unreadable.
+For a dump made without a checksum, and only if you trust the file, write one first:
+`sha256sum backup.sql.gz > backup.sql.gz.sha256`.
+
+### Checking that the key still opens the data
+
+A backup is only useful with the master key that goes with it. `keys verify-data` unwraps every
+vault key and decrypts every current and earlier value, prints how many worked, and exits 1 if
+any did not. It never prints a value, and it only reads:
+
+```bash
+APP_DATABASE_NAME=secrets_db_restored go run ./apps/api/cmd/keys verify-data
+docker compose run --rm --no-deps api ./keys verify-data     # with Compose
+```
+
+It takes the same `MASTER_KEK`, `MASTER_KEK_VERSION`, `MASTER_KEK_PREVIOUS` and database settings
+as the API. Run it after every restore, then point the API at the restored database and check
+that `/health` reports the expected `migration_version`.
 
 Test the restore on a schedule, not on the day you need it. A backup you have never restored is
-a hypothesis.
+a hypothesis. CI does it on every change (`scripts/test-backup-restore.sh`): seed, back up,
+restore into a fresh database, verify, compare row counts, and check that a wrong key and a
+damaged dump both fail.
 
 ## Monitoring
 

@@ -12,6 +12,10 @@ All notable changes to this project are recorded here. The format follows
   environment shows as a gap, and choosing the gap starts adding it
 - The public front page opens with the break-in picker, shows a working health map with example
   data, and gives the setup as three steps to copy
+- `scripts/restore.sh` restores a backup in one transaction after checking its checksum, and
+  `keys verify-data` proves the master key still decrypts every value
+- `scripts/backup.sh` writes a SHA-256 checksum beside each dump, and both scripts take
+  `--compose`
 - A link to one break-in answer, such as `/?breakin=token`
 
 ### Changed
