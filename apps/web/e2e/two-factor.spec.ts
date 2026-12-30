@@ -54,8 +54,9 @@ test('two-factor login: turn on, sign in with each kind of code, turn off', asyn
   const secret = (await dialog.locator('code').innerText()).replace(/\s/g, '');
   await checkAt(page, 'setup');
   await dialog.getByLabel('Code from your app:').fill('000000');
-  await dialog.getByRole('button', { name: 'Turn On' }).click();
+  await page.keyboard.press('Enter');
   await expect(dialog.getByRole('alert')).toContainText('code is wrong');
+  await expect(dialog.getByLabel('Code from your app:')).toBeFocused();
   await dialog.getByLabel('Code from your app:').fill(totp(secret));
   await dialog.getByRole('button', { name: 'Turn On' }).click();
 

@@ -216,7 +216,7 @@ const TwoFactorDialog = ({ task, onClose }: { task: Task; onClose: () => void })
                     required
                     autoFocus
                     autoComplete="current-password"
-                    disabled={busy}
+                    readOnly={busy}
                   />
                 </div>
               )}
@@ -236,7 +236,7 @@ const TwoFactorDialog = ({ task, onClose }: { task: Task; onClose: () => void })
                     inputMode={task === 'disable' ? 'text' : 'numeric'}
                     autoComplete="one-time-code"
                     spellCheck={false}
-                    disabled={busy}
+                    readOnly={busy}
                   />
                 </div>
               )}
