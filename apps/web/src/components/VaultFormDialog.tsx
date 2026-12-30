@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useState, useEffect } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Input, Panel } from '@/components/win95';
@@ -56,23 +57,23 @@ export const VaultFormDialog = ({ isOpen, vault, onClose, onSave }: VaultFormDia
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="vault-form-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[420px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Database size={14} />
-            <span>{isEditing ? 'Edit Vault' : 'Create New Vault'}</span>
-          </div>
-        </div>
+        <DialogTitle
+          id="vault-form-title"
+          icon={Database}
+          title={isEditing ? 'Edit Vault' : 'Create New Vault'}
+          onClose={onClose}
+        />
 
         {/* Content */}
         <form onSubmit={handleSubmit} className="p-3 space-y-3">
           <Panel className="!p-2">
             <p className="text-win-small">
               {isEditing
-                ? 'Update vault configuration. Changes will be applied immediately.'
-                : 'Create a new vault to organize your secrets. After creation, you can add environments (dev, staging, prod) and secrets.'}
+                ? 'Change the vault name or description.'
+                : 'Create a vault to hold environments and their secrets.'}
             </p>
           </Panel>
 

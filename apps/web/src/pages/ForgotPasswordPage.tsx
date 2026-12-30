@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Button, Input, Panel } from '@/components/win95';
 import { Shield, AlertTriangle, Check } from 'lucide-react';
 import { authApi } from '@/lib/api-client';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 export const ForgotPasswordPage = () => {
@@ -27,12 +28,12 @@ export const ForgotPasswordPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Forgot Password</span>
+            <h1>Vault Console: Forgot Password</h1>
           </div>
         </div>
 
@@ -53,7 +54,10 @@ export const ForgotPasswordPage = () => {
                 </div>
               </Panel>
               <div className="flex justify-end pt-2 border-t border-border">
-                <Link to="/login" className="text-win-small text-info hover:underline">
+                <Link
+                  to="/login"
+                  className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+                >
                   Back to login
                 </Link>
               </div>
@@ -94,7 +98,10 @@ export const ForgotPasswordPage = () => {
                   />
                 </div>
                 <div className="flex justify-between items-center gap-2 pt-2 border-t border-border">
-                  <Link to="/login" className="text-win-small text-info hover:underline">
+                  <Link
+                    to="/login"
+                    className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+                  >
                     Back to login
                   </Link>
                   <Button type="submit" disabled={isSubmitting || !email}>
@@ -106,7 +113,7 @@ export const ForgotPasswordPage = () => {
           )}
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 

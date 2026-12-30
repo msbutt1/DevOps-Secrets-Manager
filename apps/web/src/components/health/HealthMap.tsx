@@ -6,9 +6,11 @@ import { Button, Panel } from '@/components/win95';
 import {
   HEALTH_STATES,
   byUrgency,
+  byWorst,
   countByState,
   describeStatus,
   groupByVault,
+  needsAttention,
   secretPath,
 } from '@/lib/health-map';
 import type { HealthVault } from '@/lib/health-map';
@@ -20,27 +22,40 @@ const blockLabel = (s: HealthMapSecret) =>
   `${s.keyName}, ${s.vaultName} / ${s.environmentName}: ${describeStatus(s)}`;
 
 /** Memoized: moving the pointer changes the readout below, not up to 5000 blocks. */
-const VaultRows = memo(({ vaults }: { vaults: HealthVault[] }) => (
+const VaultRows = memo(({ vaults, demo }: { vaults: HealthVault[]; demo: boolean }) => (
   <>
     {vaults.map((vault, vaultIndex) => (
       <li key={vault.id} className="health-row">
-        <Link to={`/vaults/${vault.id}`} className="text-info hover:underline truncate">
-          {vault.name}
-        </Link>
+        {demo ? (
+          <span className="truncate font-semibold">{vault.name}</span>
+        ) : (
+          <Link
+            to={`/vaults/${vault.id}`}
+            className="flex min-h-[24px] items-center text-info hover:underline"
+          >
+            <span className="truncate">{vault.name}</span>
+          </Link>
+        )}
         <ul className="health-blocks" aria-label={`Secrets in ${vault.name}`}>
-          {vault.secrets.map((secret, index) => (
-            <li key={secret.secretId}>
-              <Link
-                to={secretPath(secret)}
-                className="health-block"
-                data-state={secret.state}
-                data-id={secret.secretId}
-                aria-label={blockLabel(secret)}
-                // One tab stop for the whole map; arrow keys move between blocks
-                tabIndex={vaultIndex === 0 && index === 0 ? 0 : -1}
-              />
-            </li>
-          ))}
+          {vault.secrets.map((secret, index) => {
+            const block = {
+              className: 'health-block',
+              'data-state': secret.state,
+              'data-id': secret.secretId,
+              'aria-label': blockLabel(secret),
+              // One tab stop for the whole map; arrow keys move between blocks
+              tabIndex: vaultIndex === 0 && index === 0 ? 0 : -1,
+            };
+            return (
+              <li key={secret.secretId}>
+                {demo ? (
+                  <button type="button" {...block} />
+                ) : (
+                  <Link to={secretPath(secret)} {...block} />
+                )}
+              </li>
+            );
+          })}
         </ul>
       </li>
     ))}
@@ -52,7 +67,14 @@ VaultRows.displayName = 'VaultRows';
  * Every secret the user can see as one block, in the manner of a disk map: its colour and
  * pattern say whether it is expired, overdue, due soon, on schedule or has no schedule.
  */
-export const HealthMap = ({ data }: { data: HealthMapData }) => {
+export const HealthMap = ({
+  data,
+  demo = false,
+}: {
+  data: HealthMapData;
+  /** Example data on the public page: blocks answer but lead nowhere */
+  demo?: boolean;
+}) => {
   const { secrets, total } = data;
   const [filter, setFilter] = useState<HealthState | null>(null);
   const [view, setView] = useState<'map' | 'list'>('map');
@@ -60,7 +82,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
   const mapRef = useRef<HTMLUListElement>(null);
   const tabStop = useRef<HTMLElement | null>(null);
 
-  const vaults = useMemo(() => groupByVault(secrets), [secrets]);
+  const vaults = useMemo(() => byWorst(groupByVault(secrets)), [secrets]);
   const counts = useMemo(() => countByState(secrets), [secrets]);
   const byId = useMemo(() => new Map(secrets.map((s) => [s.secretId, s])), [secrets]);
   const listed = useMemo(
@@ -79,7 +101,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
     });
   }, [vaults, view]);
 
-  const attention = counts.expired + counts.overdue + counts.soon;
+  const attention = secrets.filter(needsAttention).length;
   const current = pointed ? byId.get(pointed) : undefined;
 
   const point = (event: SyntheticEvent) => {
@@ -151,6 +173,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
             <ul
               ref={mapRef}
               className="health-map win-border-sunken bg-input"
+              data-long={secrets.length > 200 ? '' : undefined}
               data-filter={filter ?? undefined}
               onMouseOver={point}
               onFocus={point}
@@ -158,11 +181,11 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
               onBlur={() => setPointed(null)}
               onKeyDown={onKeyDown}
             >
-              <VaultRows vaults={vaults} />
+              <VaultRows vaults={vaults} demo={demo} />
             </ul>
           ) : (
             <div className="win-border-sunken bg-input overflow-auto max-h-[320px]">
-              <table className="w-full min-w-[520px] text-win-body">
+              <table className="w-full min-w-[520px] text-left text-win-body">
                 <thead>
                   <tr className="bg-secondary border-b border-border">
                     <th className="text-left px-2 py-1 font-semibold">Secret</th>
@@ -174,12 +197,16 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
                   {listed.slice(0, MAX_LIST_ROWS).map((secret) => (
                     <tr key={secret.secretId} className="border-b border-border/50">
                       <td className="px-2 py-1">
-                        <Link
-                          to={secretPath(secret)}
-                          className="font-mono text-info hover:underline break-all"
-                        >
-                          {secret.keyName}
-                        </Link>
+                        {demo ? (
+                          <span className="font-mono break-all">{secret.keyName}</span>
+                        ) : (
+                          <Link
+                            to={secretPath(secret)}
+                            className="font-mono text-info hover:underline break-all"
+                          >
+                            {secret.keyName}
+                          </Link>
+                        )}
                       </td>
                       <td className="px-2 py-1">
                         {secret.vaultName} / {secret.environmentName}
@@ -206,7 +233,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
             </div>
           )}
 
-          <div className="win-border-sunken mt-1 px-2 py-1 text-win-body min-h-[24px] truncate">
+          <div className="win-border-sunken mt-1 px-2 py-1 text-win-body min-h-[24px] sm:truncate">
             {current ? (
               <>
                 <span className="font-mono font-semibold">{current.keyName}</span> in{' '}
@@ -234,7 +261,7 @@ export const HealthMap = ({ data }: { data: HealthMapData }) => {
             {HEALTH_STATES.map(({ state, label }) => (
               <button
                 key={state}
-                className="win-button win-toggle !min-w-0 flex items-center gap-2 sm:justify-center"
+                className="win-button win-toggle !min-w-0 sm:!px-1 min-h-[26px] flex items-center gap-2 sm:justify-center"
                 aria-pressed={filter === state}
                 onClick={() => setFilter((f) => (f === state ? null : state))}
               >

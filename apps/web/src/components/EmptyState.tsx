@@ -11,23 +11,20 @@ interface EmptyStateProps {
   children?: ReactNode;
 }
 
-const defaultContent: Record<string, { title: string; message: string; Icon: typeof Inbox }> = {
+const defaultContent: Record<string, { title: string; message?: string; Icon: typeof Inbox }> = {
   vaults: {
-    title: 'No Vaults Found',
-    message:
-      "You don't have access to any vaults yet. Create a new vault or request access from an administrator.",
+    title: 'No vaults you can access',
+    message: 'Ask an organization administrator for access to a vault.',
     Icon: Database,
   },
   environments: {
     title: 'No Environments',
-    message:
-      "This vault doesn't have any environments yet. Add one (for example dev, staging or prod) to start storing secrets.",
+    message: 'Add an environment, such as dev or prod, to store secrets in this vault.',
     Icon: Layers,
   },
   secrets: {
     title: 'No Secrets',
-    message:
-      "This environment doesn't contain any secrets yet. Add your first secret to get started.",
+    message: 'There are no secrets stored in this environment.',
     Icon: Key,
   },
   members: {
@@ -42,7 +39,6 @@ const defaultContent: Record<string, { title: string; message: string; Icon: typ
   },
   generic: {
     title: 'No Results',
-    message: 'No data available.',
     Icon: Inbox,
   },
 };
@@ -62,9 +58,11 @@ export const EmptyState = ({
     <div className="win-border-sunken bg-input p-8 text-center">
       <Icon size={32} className="mx-auto text-muted-foreground mb-2" strokeWidth={1} />
       <h3 className="text-win-section font-semibold mb-1">{title || content.title}</h3>
-      <p className="text-win-body text-muted-foreground mb-4 max-w-md mx-auto">
-        {message || content.message}
-      </p>
+      {(message ?? content.message) && (
+        <p className="text-win-body text-muted-foreground mb-4 max-w-md mx-auto">
+          {message ?? content.message}
+        </p>
+      )}
       {actionLabel && onAction && <Button onClick={onAction}>{actionLabel}</Button>}
       {children}
     </div>

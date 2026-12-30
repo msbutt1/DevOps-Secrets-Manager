@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Input, Panel, Select } from '@/components/win95';
@@ -27,7 +28,7 @@ const EXPIRY_OPTIONS = [
 ];
 
 const formatDate = (value: string | null) =>
-  value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—';
+  value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Unknown';
 
 export const ServiceTokensDialog = ({
   isOpen,
@@ -45,13 +46,16 @@ export const ServiceTokensDialog = ({
   const [expiry, setExpiry] = useState('90');
   const [created, setCreated] = useState<CreatedServiceToken | null>(null);
 
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+
   useEffect(() => {
     if (isOpen) {
       setName('');
       setExpiry('90');
       setCreated(null);
+      setRevokingId(null);
     }
-  }, [isOpen]);
+  }, [isOpen, environmentId]);
 
   if (!isOpen) return null;
 
@@ -76,6 +80,7 @@ export const ServiceTokensDialog = ({
   const handleRevoke = async (id: string, tokenName: string) => {
     try {
       await revokeToken.mutateAsync(id);
+      setRevokingId(null);
       if (created?.id === id) setCreated(null);
       toast({ title: 'Token revoked', description: `${tokenName} can no longer read secrets.` });
     } catch (err) {
@@ -97,14 +102,12 @@ export const ServiceTokensDialog = ({
         ref={dialogRef}
         className="relative z-10 win-border-raised bg-background w-full max-w-[640px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <KeyRound size={14} />
-            <span id="service-tokens-title">
-              Service Tokens — {vaultName} / {environmentName}
-            </span>
-          </div>
-        </div>
+        <DialogTitle
+          id="service-tokens-title"
+          icon={KeyRound}
+          title={`Service Tokens: ${vaultName} / ${environmentName}`}
+          onClose={onClose}
+        />
 
         <div className="p-3 space-y-3">
           <Panel className="!p-2">
@@ -163,7 +166,12 @@ export const ServiceTokensDialog = ({
             </Button>
           </form>
 
-          <div className="relative win-border-sunken bg-input overflow-x-auto">
+          <div
+            className="relative win-border-sunken bg-input overflow-x-auto"
+            tabIndex={tokens.length === 0 || revokeToken.isPending ? 0 : undefined}
+            role="region"
+            aria-label="Service tokens"
+          >
             {isLoading ? (
               <div className="px-2 py-3 text-center text-win-body text-muted-foreground">
                 Loading tokens...
@@ -207,15 +215,36 @@ export const ServiceTokensDialog = ({
                         {token.lastUsedAt ? formatDate(token.lastUsedAt) : 'Never'}
                       </td>
                       <td className="px-2 py-1">
-                        <button
-                          onClick={() => handleRevoke(token.id, token.name)}
-                          className="win-button !min-w-0 !px-1 !py-[2px]"
-                          title="Revoke token"
-                          aria-label={`Revoke ${token.name}`}
-                          disabled={revokeToken.isPending}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        {revokingId === token.id ? (
+                          <div className="space-y-1">
+                            <p role="status">Revoke {token.name}? Jobs using it will fail.</p>
+                            <div className="flex gap-1">
+                              <Button
+                                onClick={() => handleRevoke(token.id, token.name)}
+                                disabled={revokeToken.isPending}
+                              >
+                                Revoke
+                              </Button>
+                              <Button
+                                autoFocus
+                                onClick={() => setRevokingId(null)}
+                                disabled={revokeToken.isPending}
+                              >
+                                Keep
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setRevokingId(token.id)}
+                            className="win-button !min-w-0 !px-1 !py-[2px]"
+                            title="Revoke token"
+                            aria-label={`Revoke ${token.name}`}
+                            disabled={revokeToken.isPending}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

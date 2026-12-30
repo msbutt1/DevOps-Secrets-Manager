@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { NAV_ITEMS } from '@/lib/navigation';
+import { useMemo, useState } from 'react';
 import { AppLayout } from '@/components/AppLayout';
 import { Button, Input, Panel, Select } from '@/components/win95';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -18,7 +19,7 @@ import {
   useRevokeInvite,
   useUpdateOrganizationMember,
 } from '@/hooks/use-organizations';
-import { Building, Mail, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { Mail, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import type { OrganizationMember, OrganizationRole } from '@/types/api';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
@@ -55,9 +56,13 @@ export const OrganizationPage = () => {
   const [showInvite, setShowInvite] = useState(false);
   const [removing, setRemoving] = useState<OrganizationMember | null>(null);
 
-  useEffect(() => {
-    document.title = 'Organization — Vault Console';
-  }, []);
+  const [revoking, setRevoking] = useState<{ organizationId: string; inviteId: string } | null>(
+    null,
+  );
+  const layout = {
+    title: 'Organization',
+    icon: NAV_ITEMS.find((item) => item.path === '/organization')!.icon,
+  };
 
   const roleOptions = useMemo(
     () => ROLE_OPTIONS.filter((r) => r.value !== 'owner' || org?.role === 'owner'),
@@ -66,14 +71,14 @@ export const OrganizationPage = () => {
 
   if (isLoading) {
     return (
-      <AppLayout>
+      <AppLayout {...layout}>
         <LoadingState type="page" message="Loading organization..." />
       </AppLayout>
     );
   }
   if (error || !org) {
     return (
-      <AppLayout>
+      <AppLayout {...layout}>
         <ErrorMessage
           error={error ?? new Error('You are not a member of any organization')}
           action="load this organization"
@@ -125,6 +130,7 @@ export const OrganizationPage = () => {
   const revoke = async (inviteId: string, email: string) => {
     try {
       await revokeInvite.mutateAsync(inviteId);
+      setRevoking(null);
       toast({
         title: 'Invitation revoked',
         description: `The link sent to ${email} no longer works.`,
@@ -139,62 +145,61 @@ export const OrganizationPage = () => {
     canManage && member.userId !== user?.id && (member.role !== 'owner' || org.role === 'owner');
 
   return (
-    <AppLayout>
-      <div className="space-y-win-sm">
-        {/* Header */}
-        <div className="win-border-raised bg-background p-2 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 min-w-0">
-            <Building size={16} strokeWidth={1.5} />
-            {editingName ? (
-              <form onSubmit={saveName} className="flex items-center gap-1">
-                <label htmlFor="org-name" className="sr-only">
-                  Organization name
-                </label>
-                <Input
-                  id="org-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={100}
-                  autoFocus
-                  className="w-[260px]"
-                />
-                <Button type="submit" disabled={rename.isPending || !name.trim()}>
-                  Save
-                </Button>
-                <Button type="button" onClick={() => setEditingName(false)}>
-                  Cancel
-                </Button>
-              </form>
-            ) : (
-              <>
-                <h1 className="text-win-title font-semibold truncate">{org.name}</h1>
-                <RoleBadge role={org.role} size="sm" />
-                {canManage && (
-                  <button
-                    className="win-button !min-w-0 !px-1 !py-[2px]"
-                    title="Rename organization"
-                    aria-label="Rename organization"
-                    onClick={() => {
-                      setName(org.name);
-                      setEditingName(true);
-                    }}
-                  >
-                    <Pencil size={12} />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {canManage && (
-              <Button className="flex items-center gap-1" onClick={() => setShowInvite(true)}>
-                <Plus size={12} strokeWidth={1.5} />
-                Invite People
+    <AppLayout
+      {...layout}
+      description={
+        <div className="flex items-center gap-2 min-w-0">
+          {editingName ? (
+            <form onSubmit={saveName} className="flex flex-wrap items-center gap-1">
+              <label htmlFor="org-name" className="sr-only">
+                Organization name
+              </label>
+              <Input
+                id="org-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                autoFocus
+                className="max-w-[260px]"
+              />
+              <Button type="submit" disabled={rename.isPending || !name.trim()}>
+                Save
               </Button>
-            )}
-          </div>
+              <Button type="button" onClick={() => setEditingName(false)}>
+                Cancel
+              </Button>
+            </form>
+          ) : (
+            <>
+              <span className="text-win-body font-semibold break-words">{org.name}</span>
+              <RoleBadge role={org.role} size="sm" />
+              {canManage && (
+                <button
+                  className="win-button !min-w-0 !px-1 !py-[2px]"
+                  title="Rename organization"
+                  aria-label="Rename organization"
+                  onClick={() => {
+                    setName(org.name);
+                    setEditingName(true);
+                  }}
+                >
+                  <Pencil size={12} />
+                </button>
+              )}
+            </>
+          )}
         </div>
-
+      }
+      actions={
+        canManage && (
+          <Button className="flex items-center gap-1" onClick={() => setShowInvite(true)}>
+            <Plus size={12} strokeWidth={1.5} />
+            Invite People
+          </Button>
+        )
+      }
+    >
+      <div className="space-y-win-sm">
         {/* Members */}
         <Panel>
           <div className="flex items-center gap-2 mb-2">
@@ -205,7 +210,12 @@ export const OrganizationPage = () => {
               {org.vaultCount === 1 ? 'vault' : 'vaults'}
             </span>
           </div>
-          <div className="relative win-border-sunken bg-input overflow-x-auto">
+          <div
+            className="relative win-border-sunken bg-input overflow-x-auto"
+            tabIndex={members.some(canEditMember) ? undefined : 0}
+            role="region"
+            aria-label="Organization members"
+          >
             {membersLoading ? (
               <LoadingState type="inline" message="Loading members..." />
             ) : (
@@ -225,7 +235,7 @@ export const OrganizationPage = () => {
                   {members.map((member, idx) => (
                     <tr
                       key={member.userId}
-                      className={`border-b border-border/50 ${idx % 2 === 1 ? 'bg-background' : ''}`}
+                      className={`border-b border-border/50 ${idx % 2 === 1 ? 'bg-secondary/40' : ''}`}
                     >
                       <td className="px-2 py-1">
                         <div>{member.email}</div>
@@ -278,7 +288,12 @@ export const OrganizationPage = () => {
               <Mail size={14} strokeWidth={1.5} />
               <h2 className="text-win-section font-semibold">Pending Invitations</h2>
             </div>
-            <div className="relative win-border-sunken bg-input overflow-x-auto">
+            <div
+              className="relative win-border-sunken bg-input overflow-x-auto"
+              tabIndex={invites.length === 0 || revokeInvite.isPending ? 0 : undefined}
+              role="region"
+              aria-label="Pending invitations"
+            >
               {invites.length === 0 ? (
                 <div className="px-2 py-3 text-center text-win-body text-muted-foreground">
                   No pending invitations
@@ -303,18 +318,47 @@ export const OrganizationPage = () => {
                         <td className="px-2 py-1">
                           <RoleBadge role={invite.role} size="sm" />
                         </td>
-                        <td className="px-2 py-1 text-win-small">{invite.invitedBy || '—'}</td>
+                        <td className="px-2 py-1 text-win-small">
+                          {invite.invitedBy || 'Unknown'}
+                        </td>
                         <td className="px-2 py-1 text-win-small">{formatDate(invite.expiresAt)}</td>
                         <td className="px-2 py-1">
-                          <button
-                            onClick={() => revoke(invite.id, invite.email)}
-                            className="win-button !min-w-0 !px-1 !py-[2px]"
-                            title="Revoke invitation"
-                            aria-label={`Revoke invitation for ${invite.email}`}
-                            disabled={revokeInvite.isPending}
-                          >
-                            <X size={12} />
-                          </button>
+                          {revoking?.organizationId === org.id &&
+                          revoking.inviteId === invite.id ? (
+                            <div className="space-y-1">
+                              <p role="status">
+                                Revoke the invitation for {invite.email}? Their link will stop
+                                working.
+                              </p>
+                              <div className="flex gap-1">
+                                <Button
+                                  onClick={() => revoke(invite.id, invite.email)}
+                                  disabled={revokeInvite.isPending}
+                                >
+                                  Revoke
+                                </Button>
+                                <Button
+                                  autoFocus
+                                  onClick={() => setRevoking(null)}
+                                  disabled={revokeInvite.isPending}
+                                >
+                                  Keep
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                setRevoking({ organizationId: org.id, inviteId: invite.id })
+                              }
+                              className="win-button !min-w-0 !px-1 !py-[2px]"
+                              title="Revoke invitation"
+                              aria-label={`Revoke invitation for ${invite.email}`}
+                              disabled={revokeInvite.isPending}
+                            >
+                              <X size={12} />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

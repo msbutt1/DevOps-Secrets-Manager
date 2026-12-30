@@ -54,7 +54,7 @@ export async function login(page: Page, email: string, password = PASSWORD) {
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(password);
   await page.getByRole('button', { name: 'Login' }).click();
-  await expect(page.getByRole('heading', { name: 'System Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 }
 
 /** Client-side navigation: a full page load would drop the in-memory session. */

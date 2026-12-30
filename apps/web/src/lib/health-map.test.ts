@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { HealthMapSecret, HealthState } from '@/types/api';
-import { byUrgency, countByState, describeHealth, groupByVault, secretPath } from './health-map';
+import {
+  byUrgency,
+  byWorst,
+  classifyHealth,
+  countByState,
+  describeHealth,
+  groupByVault,
+  secretPath,
+} from './health-map';
 
 const NOW = Date.parse('2026-06-15T12:00:00Z');
 const PAST = '2026-06-01T12:00:00Z';
@@ -131,5 +139,33 @@ describe('secretPath', () => {
       ['env', 'qa & test/#1'],
       ['q', 'A=B?C&env=other %'],
     ]);
+  });
+});
+
+describe('classifyHealth', () => {
+  const inDays = (days: number) => new Date(NOW + days * 24 * 60 * 60 * 1000).toISOString();
+
+  it.each([
+    [null, null, 'none'],
+    [inDays(0), inDays(-5), 'expired'],
+    [inDays(100), inDays(0), 'overdue'],
+    [inDays(14), null, 'soon'],
+    [inDays(15), null, 'ok'],
+    [null, inDays(7), 'soon'],
+    [null, inDays(8), 'ok'],
+    [inDays(100), inDays(3), 'soon'],
+  ])('expires %s, rotates %s: %s', (expiresAt, rotationDueAt, state) => {
+    expect(classifyHealth(expiresAt, rotationDueAt, NOW)).toBe(state);
+  });
+});
+
+describe('byWorst', () => {
+  it('puts the vault with the most urgent secret first and keeps the rest in order', () => {
+    const vaults = groupByVault([
+      secret({ vaultId: 'a', state: 'ok' }),
+      secret({ vaultId: 'b', state: 'ok' }),
+      secret({ vaultId: 'c', state: 'expired' }),
+    ]);
+    expect(byWorst(vaults).map((v) => v.id)).toEqual(['c', 'a', 'b']);
   });
 });

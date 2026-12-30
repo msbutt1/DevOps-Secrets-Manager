@@ -5,6 +5,7 @@ import { Button, Input, Panel } from '@/components/win95';
 import { Shield, AlertTriangle } from 'lucide-react';
 import { ApiRequestError } from '@/lib/api-client';
 import { ResendVerificationButton } from '@/components/ResendVerificationButton';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 export const LoginPage = () => {
@@ -39,22 +40,20 @@ export const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         {/* Title Bar */}
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Login</span>
+            <h1>Vault Console: Log In</h1>
           </div>
         </div>
 
         {/* Content */}
         <div className="p-win-md">
           <Panel className="mb-3">
-            <p className="text-win-body mb-2">
-              Enter your credentials to access the secrets management console.
-            </p>
+            <p className="text-win-body mb-2">Log in to see your vaults.</p>
             <p className="text-win-small text-muted-foreground">All access attempts are logged.</p>
           </Panel>
 
@@ -110,14 +109,17 @@ export const LoginPage = () => {
               />
               <Link
                 to="/forgot-password"
-                className="inline-block mt-1 text-win-small text-info hover:underline"
+                className="inline-flex min-h-[24px] items-center mt-1 text-win-small text-info hover:underline"
               >
                 Forgot password?
               </Link>
             </div>
 
             <div className="flex justify-between items-center gap-2 pt-2 border-t border-border">
-              <Link to="/register" className="text-win-small text-info hover:underline">
+              <Link
+                to="/register"
+                className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+              >
                 Create an account
               </Link>
               <Button type="submit" disabled={isSubmitting || !email || !password}>
@@ -128,13 +130,16 @@ export const LoginPage = () => {
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
-          <Link to="/legal" className="text-win-small text-info hover:underline">
+        <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
+          <Link
+            to="/legal"
+            className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+          >
             Privacy and terms
           </Link>
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 

@@ -20,7 +20,7 @@ export default {
     extend: {
       fontFamily: {
         system: ['system-ui', 'Segoe UI', 'Tahoma', 'Arial', 'sans-serif'],
-        display: ['Pixelify Sans', 'system-ui', 'sans-serif'],
+        display: ['Pixelify Sans', 'Pixelify Fallback', 'system-ui', 'sans-serif'],
       },
       fontSize: {
         'win-title': ['16px', { lineHeight: '1.2', fontWeight: '600' }],

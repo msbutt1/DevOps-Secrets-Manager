@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '@/contexts/AuthContext';
 import { useCurrentOrganization } from '@/contexts/OrganizationContext';
 import { canCreateVaults } from '@/lib/organizations';
 import { Panel, Button } from '@/components/win95';
@@ -17,15 +16,15 @@ import {
   useHealthMap,
 } from '@/hooks/use-dashboard';
 import { formatUptime } from '@/lib/format';
+import { compareUrgency, describeHealth, needsAttention, secretPath } from '@/lib/health-map';
 import { LoadingState } from '@/components/LoadingState';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import {
   Database,
   AlertTriangle,
-  Clock,
   Activity,
+  Home,
   ChevronRight,
-  Shield,
   Server,
   Key,
   RefreshCw,
@@ -33,18 +32,57 @@ import {
   Check,
 } from 'lucide-react';
 import { AUDIT_ACTIONS } from '@/types/api';
-import type { DashboardAlertType, VaultCreateRequest, VaultRole } from '@/types/api';
+import type {
+  DashboardAlert,
+  DashboardAlertType,
+  HealthState,
+  VaultCreateRequest,
+  VaultRole,
+} from '@/types/api';
 import { isProductionEnvironment } from '@/lib/environments';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const actionLabels = new Map<string, string>(AUDIT_ACTIONS.map((a) => [a.value, a.label]));
 
-const alertIcons: Record<DashboardAlertType, typeof AlertTriangle> = {
-  secret_expired: AlertTriangle,
-  secret_expiring: Clock,
-  rotation_overdue: RefreshCw,
-  member_inactive: Users,
+const MAX_ATTENTION = 50;
+/** What the API sends at most */
+const MAX_ALERTS = 50;
+
+interface AttentionItem {
+  id: string;
+  to: string;
+  title: string;
+  where: string;
+  status: string;
+  /** Absent for a person rather than a secret */
+  state?: HealthState;
+}
+
+const ALERT_STATES: Partial<Record<DashboardAlertType, HealthState>> = {
+  secret_expired: 'expired',
+  secret_expiring: 'soon',
+  rotation_overdue: 'overdue',
 };
+
+/** Most urgent first; people are not in it */
+const ALERT_ORDER: DashboardAlertType[] = ['secret_expired', 'rotation_overdue', 'secret_expiring'];
+
+const fromAlert = (alert: DashboardAlert): AttentionItem => {
+  const state = ALERT_STATES[alert.type];
+  const query = new URLSearchParams({ env: alert.environmentName ?? '', q: alert.targetName });
+  return {
+    id: `${alert.type}-${alert.targetId}-${alert.vaultId}`,
+    to: state ? `/vaults/${alert.vaultId}?${query}` : `/vaults/${alert.vaultId}/access`,
+    title: state ? alert.targetName : alert.message,
+    where: alert.environmentName
+      ? `${alert.vaultName} / ${alert.environmentName}`
+      : alert.vaultName,
+    status: state && alert.dueAt ? new Date(alert.dueAt).toLocaleDateString() : '',
+    state,
+  };
+};
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const activityIcons: Record<string, typeof AlertTriangle> = {
   'secret.revealed': Key,
@@ -75,7 +113,6 @@ function formatRelativeTime(timestamp: string): string {
 
 export const DashboardPage = () => {
   useDocumentTitle('Dashboard');
-  const { user } = useAuth();
   const [showCreateVault, setShowCreateVault] = useState(false);
 
   // Fetch real data
@@ -95,10 +132,20 @@ export const DashboardPage = () => {
     excludeAction: ['login.success', 'login.failure'],
     organizationId: orgId,
   });
-  const { data: stats, isLoading: statsLoading, error: statsError } = useDashboardStats(orgId);
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    error: statsError,
+    refetch: refetchStats,
+    isFetching: refetchingStats,
+  } = useDashboardStats(orgId);
   const { data: health, isError: healthError } = useHealth();
-  const { data: alerts = [], isError: alertsError } = useDashboardAlerts(orgId);
-  const { data: healthMap, isError: healthMapFailed } = useHealthMap(orgId);
+  const {
+    data: alerts = [],
+    isError: alertsError,
+    isPending: alertsPending,
+  } = useDashboardAlerts(orgId);
+  const { data: healthMap, isError: healthMapFailed, isPending: mapPending } = useHealthMap(orgId);
   const createVaultMutation = useCreateVault();
   const apiHealthy = !healthError && health?.status === 'ok';
 
@@ -117,10 +164,57 @@ export const DashboardPage = () => {
   // Use first 5 vaults for display
   const displayVaults = vaults.slice(0, 5);
 
+  // One definition of "needs attention": the map's. The alerts look further ahead, so they only
+  // add what the map cannot know: people, secrets past the length the API cuts it to, or
+  // everything when the API is older than this page
+  // A map that could not be refreshed may be missing the newest trouble
+  const freshMap = healthMapFailed ? null : healthMap;
+  const mapComplete = !!freshMap && freshMap.secrets.length >= freshMap.total;
+  const mapped = new Set(freshMap?.secrets.map((secret) => secret.secretId));
+  const secretAlerts = new Map<string, DashboardAlert>();
+  if (!mapComplete) {
+    for (const alert of alerts) {
+      if (!ALERT_ORDER.includes(alert.type) || mapped.has(alert.targetId)) continue;
+      const known = secretAlerts.get(alert.targetId);
+      // One secret can be both expired and overdue; it is still one thing to do
+      if (!known || ALERT_ORDER.indexOf(alert.type) < ALERT_ORDER.indexOf(known.type)) {
+        secretAlerts.set(alert.targetId, alert);
+      }
+    }
+  }
+  const inMap: AttentionItem[] = (freshMap?.secrets ?? []).filter(needsAttention).map((secret) => ({
+    id: secret.secretId,
+    to: secretPath(secret),
+    title: secret.keyName,
+    where: `${secret.vaultName} / ${secret.environmentName}`,
+    status: describeHealth(secret),
+    state: secret.state,
+  }));
+  const attention: AttentionItem[] = [
+    ...[...[...secretAlerts.values()].map(fromAlert), ...inMap].sort(
+      (a, b) =>
+        compareUrgency({ state: a.state ?? 'none' }, { state: b.state ?? 'none' }) ||
+        a.title.localeCompare(b.title),
+    ),
+    ...alerts.filter((alert) => alert.type === 'member_inactive').map(fromAlert),
+  ];
+  // The API stops at MAX_ALERTS, and its alerts leave out rotations that are only coming up
+  const mayBeMore = !mapComplete || alertsError || alerts.length >= MAX_ALERTS;
+  const checking = mapPending || alertsPending;
+  const attentionText = checking
+    ? 'Checking for attention'
+    : attention.length > 0
+      ? `${mayBeMore ? 'At least ' : ''}${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`
+      : !mayBeMore
+        ? 'Nothing needs attention'
+        : alertsError
+          ? 'Attention unknown'
+          : 'No alerts';
+
   // Loading state
   if (vaultsLoading || auditLoading || statsLoading) {
     return (
-      <AppLayout>
+      <AppLayout title="Dashboard" icon={Home}>
         <LoadingState type="page" message="Loading dashboard..." />
       </AppLayout>
     );
@@ -129,88 +223,45 @@ export const DashboardPage = () => {
   // Error state
   if (vaultsError || statsError || !stats) {
     return (
-      <AppLayout>
+      <AppLayout title="Dashboard" icon={Home}>
         <ErrorMessage
           error={vaultsError || statsError || new Error('Failed to load dashboard')}
           action="load the dashboard"
-          onRetry={() => refetchVaults()}
-          isRetrying={refetchingVaults}
+          onRetry={() => {
+            refetchVaults();
+            refetchStats();
+          }}
+          isRetrying={refetchingVaults || refetchingStats}
         />
       </AppLayout>
     );
   }
 
   return (
-    <AppLayout>
+    <AppLayout
+      title="Dashboard"
+      icon={Home}
+      status={[
+        count(stats.secrets, 'secret'),
+        count(stats.vaults, 'vault'),
+        count(stats.environments, 'environment'),
+        <span
+          key="attention"
+          className={!checking && attention.length > 0 ? 'font-semibold text-warning' : ''}
+        >
+          {attentionText}
+        </span>,
+        <span key="people" title={`Logged in within ${stats.activeWindowDays} days`}>
+          {stats.activeUsers} of {count(stats.users, 'person', 'people')} active
+        </span>,
+        <span key="api" className={apiHealthy ? '' : 'font-semibold text-warning'}>
+          {apiHealthy ? 'Server running' : health ? 'Server has a problem' : 'Server unreachable'}
+        </span>,
+      ]}
+    >
       <div className="space-y-win-sm">
-        {/* Page Header */}
-        <div className="win-border-raised bg-background p-2">
-          <h1 className="text-win-title">System Dashboard</h1>
-          <p className="text-win-body text-muted-foreground">
-            Welcome back, {user?.name || user?.email}
-          </p>
-        </div>
-
-        {/* Stats Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-win-sm">
-          <Panel className="!p-2 text-center">
-            <Key size={16} className="mx-auto mb-1 text-info" strokeWidth={1.5} />
-            <div className="text-win-title font-semibold">{stats.secrets}</div>
-            <div className="text-win-small text-muted-foreground">Total Secrets</div>
-          </Panel>
-          <Panel className="!p-2 text-center">
-            <Database size={16} className="mx-auto mb-1 text-info" strokeWidth={1.5} />
-            <div className="text-win-title font-semibold">{stats.vaults}</div>
-            <div className="text-win-small text-muted-foreground">Vaults</div>
-          </Panel>
-          <Panel className="!p-2 text-center">
-            <Server size={16} className="mx-auto mb-1 text-info" strokeWidth={1.5} />
-            <div className="text-win-title font-semibold">{stats.environments}</div>
-            <div className="text-win-small text-muted-foreground">Environments</div>
-          </Panel>
-          <Panel className="!p-2 text-center">
-            <Clock size={16} className="mx-auto mb-1 text-warning" strokeWidth={1.5} />
-            <div
-              className={`text-win-title font-semibold ${stats.secretsExpired + stats.secretsExpiringSoon > 0 ? 'text-warning' : ''}`}
-            >
-              {stats.secretsExpired + stats.secretsExpiringSoon}
-            </div>
-            <div
-              className="text-win-small text-muted-foreground"
-              title={`${stats.secretsExpired} expired, ${stats.secretsExpiringSoon} expiring within ${stats.expiringSoonDays} days`}
-            >
-              Expired / Expiring ({stats.expiringSoonDays}d)
-            </div>
-          </Panel>
-          <Panel className="!p-2 text-center">
-            <RefreshCw size={16} className="mx-auto mb-1 text-warning" strokeWidth={1.5} />
-            <div
-              className={`text-win-title font-semibold ${stats.secretsRotationOverdue > 0 ? 'text-warning' : ''}`}
-            >
-              {stats.secretsRotationOverdue}
-            </div>
-            <div className="text-win-small text-muted-foreground">Rotation Overdue</div>
-          </Panel>
-          <Panel className="!p-2 text-center">
-            <Users size={16} className="mx-auto mb-1 text-success" strokeWidth={1.5} />
-            <div className="text-win-title font-semibold">
-              {stats.activeUsers}
-              <span className="text-win-small text-muted-foreground font-normal">
-                {' '}
-                / {stats.users}
-              </span>
-            </div>
-            <div
-              className="text-win-small text-muted-foreground"
-              title={`People with access who logged in within ${stats.activeWindowDays} days`}
-            >
-              Active Users ({stats.activeWindowDays}d)
-            </div>
-          </Panel>
-        </div>
-
         {/* Absent when the API is older than this page */}
-        {healthMap && <HealthMap data={healthMap} />}
+        {freshMap && <HealthMap data={freshMap} />}
         {healthMapFailed && (
           <Panel>
             <p role="alert" className="text-win-body text-warning">
@@ -226,14 +277,14 @@ export const DashboardPage = () => {
             <div className="flex items-center justify-between mb-2 min-h-[28px]">
               <div className="flex items-center gap-2">
                 <Database size={14} strokeWidth={1.5} />
-                <h2 className="text-win-section font-semibold">Accessible Vaults</h2>
+                <h2 className="text-win-section font-semibold">Vaults</h2>
               </div>
               {canCreateVaults(currentOrganization?.role) && (
                 <Button
                   className="!min-w-0 !px-2 !py-1 text-win-small"
                   onClick={() => setShowCreateVault(true)}
                 >
-                  + New Vault
+                  New Vault
                 </Button>
               )}
             </div>
@@ -242,7 +293,7 @@ export const DashboardPage = () => {
               <table className="w-full text-win-body">
                 <thead>
                   <tr className="bg-secondary border-b border-border">
-                    <th className="text-left px-2 py-1 font-semibold">Vault Name</th>
+                    <th className="text-left px-2 py-1 font-semibold">Name</th>
                     <th className="text-left px-2 py-1 font-semibold">Organization</th>
                     <th className="text-left px-2 py-1 font-semibold w-[100px]">Role</th>
                     <th className="text-left px-2 py-1 font-semibold w-[70px]">Secrets</th>
@@ -254,7 +305,7 @@ export const DashboardPage = () => {
                     <tr
                       key={vault.id}
                       className={`border-b border-border/50 hover:bg-primary/10 ${
-                        idx % 2 === 1 ? 'bg-background' : ''
+                        idx % 2 === 1 ? 'bg-secondary/40' : ''
                       }`}
                     >
                       <td className="px-2 py-1">
@@ -293,59 +344,56 @@ export const DashboardPage = () => {
           <Panel>
             <div className="flex items-center gap-2 mb-2 min-h-[28px]">
               <AlertTriangle size={14} strokeWidth={1.5} className="text-warning" />
-              <h2 className="text-win-section font-semibold">System Alerts</h2>
-              <span className="text-win-small text-warning ml-auto">{alerts.length} active</span>
+              <h2 className="text-win-section font-semibold">Needs attention</h2>
+              <span className="ml-auto text-muted-foreground">
+                {checking
+                  ? ''
+                  : !mayBeMore
+                    ? attention.length
+                    : attention.length > 0
+                      ? `at least ${attention.length}`
+                      : 'unknown'}
+              </span>
             </div>
 
             <div className="win-border-sunken bg-input max-h-[180px] overflow-auto">
-              {alerts.map((alert) => {
-                const Icon = alertIcons[alert.type] ?? AlertTriangle;
-                const target =
-                  alert.type === 'member_inactive'
-                    ? `/vaults/${alert.vaultId}/access`
-                    : `/vaults/${alert.vaultId}`;
-                return (
-                  <Link
-                    key={`${alert.type}-${alert.targetId}-${alert.vaultId}`}
-                    to={target}
-                    className="px-2 py-1 border-b border-border/50 text-win-body flex items-start gap-2 hover:bg-primary/10"
-                  >
-                    <Icon
-                      size={12}
-                      className={`mt-[2px] flex-shrink-0 ${alert.severity === 'low' ? 'text-muted-foreground' : 'text-warning'}`}
-                      strokeWidth={1.5}
-                    />
-                    <div className="flex-1 min-w-0">
-                      <div className="truncate">{alert.message}</div>
-                      <div className="text-win-small text-muted-foreground truncate">
-                        {alert.vaultName}
-                        {alert.environmentName ? ` / ${alert.environmentName}` : ''}
-                        {alert.dueAt && alert.type !== 'member_inactive'
-                          ? ` — ${new Date(alert.dueAt).toLocaleDateString()}`
-                          : ''}
-                      </div>
-                    </div>
-                    <span
-                      className={`text-win-small px-1 ${
-                        alert.severity === 'high'
-                          ? 'bg-warning/20 text-warning'
-                          : alert.severity === 'medium'
-                            ? 'bg-warning/10 text-warning'
-                            : 'text-muted-foreground'
-                      }`}
-                    >
-                      {alert.severity}
-                    </span>
-                  </Link>
-                );
-              })}
-              {alertsError && (
-                <div className="px-2 py-4 text-center text-warning">Could not load alerts</div>
+              {attention.slice(0, MAX_ATTENTION).map((item) => (
+                <Link
+                  key={item.id}
+                  to={item.to}
+                  className="flex min-h-[38px] items-center gap-2 border-b border-border/50 px-2 py-1 hover:bg-primary/10"
+                >
+                  {item.state ? (
+                    <span className="health-swatch" data-state={item.state} aria-hidden="true" />
+                  ) : (
+                    <Users size={14} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold">{item.title}</span>
+                    <span className="block truncate text-muted-foreground">{item.where}</span>
+                  </span>
+                  <span className="shrink-0">{item.status}</span>
+                </Link>
+              ))}
+              {attention.length > MAX_ATTENTION && (
+                <p className="px-2 py-1 text-center text-muted-foreground">
+                  The {MAX_ATTENTION} most urgent
+                  {!checking && ` of ${mayBeMore ? 'at least ' : ''}${attention.length}`}.
+                </p>
               )}
-              {!alertsError && alerts.length === 0 && (
+              {alertsError && (
+                <div className="px-2 py-4 text-center text-warning">Could not load the alerts.</div>
+              )}
+              {!alertsError && !checking && attention.length === 0 && (
                 <div className="px-2 py-4 text-center text-muted-foreground">
-                  <Check size={16} className="mx-auto mb-1 text-success" />
-                  No active alerts
+                  {mapComplete ? (
+                    <>
+                      <Check size={16} className="mx-auto mb-1 text-success" />
+                      Nothing is expired, overdue or due soon.
+                    </>
+                  ) : (
+                    'No alerts. Rotations that are only coming up are not checked here.'
+                  )}
                 </div>
               )}
             </div>
@@ -355,10 +403,15 @@ export const DashboardPage = () => {
           <Panel>
             <div className="flex items-center gap-2 mb-2 min-h-[28px]">
               <Activity size={14} strokeWidth={1.5} />
-              <h2 className="text-win-section font-semibold">Recent Activity</h2>
+              <h2 className="text-win-section font-semibold">Recent activity</h2>
             </div>
 
-            <div className="win-border-sunken bg-input max-h-[180px] overflow-auto">
+            <div
+              className="win-border-sunken bg-input max-h-[180px] overflow-auto"
+              tabIndex={0}
+              role="region"
+              aria-label="Recent activity"
+            >
               {recentActivity.map((activity) => {
                 const Icon = activityIcons[activity.type] || Activity;
                 return (
@@ -409,22 +462,22 @@ export const DashboardPage = () => {
           {/* System Status Panel */}
           <Panel>
             <div className="flex items-center gap-2 mb-2 min-h-[28px]">
-              <Shield size={14} strokeWidth={1.5} className="text-success" />
-              <h2 className="text-win-section font-semibold">System Status</h2>
+              <Server size={14} strokeWidth={1.5} />
+              <h2 className="text-win-section font-semibold">Server</h2>
             </div>
 
             <div className="space-y-1 text-win-body">
               <div className="flex justify-between items-center">
-                <span>API Status:</span>
+                <span>API:</span>
                 {apiHealthy ? (
                   <span className="text-success font-semibold flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-success" />
-                    Operational
+                    Running
                   </span>
                 ) : (
                   <span className="text-warning font-semibold flex items-center gap-1">
                     <span className="w-2 h-2 rounded-full bg-warning" />
-                    {health ? 'Degraded' : 'Unreachable'}
+                    {health ? 'Has a problem' : 'Unreachable'}
                   </span>
                 )}
               </div>
@@ -438,17 +491,19 @@ export const DashboardPage = () => {
               </div>
               <div className="flex justify-between">
                 <span>Schema Version:</span>
-                <span className="text-muted-foreground">{health?.migrationVersion ?? '—'}</span>
+                <span className="text-muted-foreground">
+                  {health?.migrationVersion ?? 'unknown'}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span>API Uptime:</span>
                 <span className="text-muted-foreground">
-                  {health ? formatUptime(health.uptimeSeconds) : '—'}
+                  {health ? formatUptime(health.uptimeSeconds) : 'unknown'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>API Version:</span>
-                <span className="text-muted-foreground">{health?.version ?? '—'}</span>
+                <span className="text-muted-foreground">{health?.version ?? 'unknown'}</span>
               </div>
             </div>
           </Panel>

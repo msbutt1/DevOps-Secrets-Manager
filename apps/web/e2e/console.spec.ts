@@ -11,7 +11,7 @@ const dashboard = async () => {
     .getByRole('navigation', { name: 'Main' })
     .getByRole('link', { name: 'Dashboard' })
     .click();
-  await expect(page.getByRole('heading', { name: 'System Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 };
 
 const addFirstEnvironment = async (name: string) => {
@@ -24,7 +24,10 @@ const addFirstEnvironment = async (name: string) => {
 };
 
 const reveal = async () => {
-  await page.locator('tr', { hasText: KEY }).getByTitle('Reveal').click();
+  await page
+    .locator('tr', { hasText: KEY })
+    .getByRole('button', { name: /^Reveal/ })
+    .click();
   await page.getByRole('button', { name: 'Reveal Secret Value' }).click();
   await expect(page.getByText(VALUE)).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
@@ -43,16 +46,25 @@ test.beforeAll(async ({ browser }) => {
   await login(page, email);
 
   await page.getByRole('link', { name: 'Vaults' }).first().click();
+  // The dashboard has a New Vault button too
+  await expect(page.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /New Vault/ }).click();
   await page.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
   await openVault(page, vaultName);
-  await addFirstEnvironment('development');
-  // The secret goes in the second environment, so that following a link has to select it
-  await page.getByRole('button', { name: 'Add', exact: true }).click();
-  await page.locator('#environment-name').fill('production');
+  await addFirstEnvironment('production');
+  // A vault opens on its newest environment, so the secret goes in the older one: following a link
+  // has to select it
+  await page.getByRole('button', { name: 'Add environment' }).click();
+  await page.locator('#environment-name').fill('development');
   await page.getByRole('button', { name: 'Create', exact: true }).click();
-  await page.getByRole('button', { name: /^PRODUCTION/ }).click();
+  await expect(page.getByRole('tab', { name: /^development/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /^development/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: /^production/ }).click();
   await page
     .getByRole('button', { name: /Add Secret/ })
     .first()
@@ -114,9 +126,27 @@ test('the Start menu works from the keyboard', async () => {
   await expect(start).toBeFocused();
 });
 
+test('a gap between environments starts the missing key', async () => {
+  await dashboard();
+  await openVault(page, vaultName);
+  await page
+    .getByRole('button', { name: `${KEY} is not in development. Select to add it` })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'New Secret' })).toBeVisible();
+  await expect(page.locator('#secret-name')).toHaveValue(KEY);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab', { name: /^development/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('button', { name: new RegExp(`^${KEY} in production`) }).click();
+  await onTheSecret();
+});
+
 test('rotating the vault key keeps the value', async () => {
   await dashboard();
   await openVault(page, vaultName);
+  await page.getByRole('tab', { name: /^production/ }).click();
   await reveal();
 
   await page.getByRole('button', { name: 'Rotate Key' }).click();
@@ -164,8 +194,8 @@ test('the dashboard renders without the map when the API has none', async () => 
   });
   // A full load, so that nothing cached stands in for the answer
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'System Dashboard' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Accessible Vaults' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Vaults', exact: true })).toBeVisible();
   await expect.poll(() => asked).toBeGreaterThan(0);
   await expect(page.getByRole('heading', { name: 'Secret Health' })).toHaveCount(0);
   await expect(page.getByText('Secret health could not be loaded')).toHaveCount(0);

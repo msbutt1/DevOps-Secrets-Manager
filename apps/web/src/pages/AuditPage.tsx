@@ -1,11 +1,15 @@
-import { useState, useCallback, useMemo } from 'react';
+import { NAV_ITEMS } from '@/lib/navigation';
+import { auditApi } from '@/lib/api-client';
+import { useDialog } from '@/hooks/use-dialog';
+import { DialogTitle } from '@/components/DialogTitle';
+import { useState, useSyncExternalStore } from 'react';
 import { csvCell } from '@/lib/csv';
 import { AppLayout } from '@/components/AppLayout';
 import { Panel, Button, Input, Select } from '@/components/win95';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { ErrorMessage } from '@/components/ErrorMessage';
-import { ChevronLeft, ChevronRight, X, Download, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X, Download } from 'lucide-react';
 import { AUDIT_ACTIONS } from '@/types/api';
 import { isProductionEnvironment } from '@/lib/environments';
 import type { AuditEvent, AuditAction } from '@/types/api';
@@ -90,9 +94,99 @@ const actionIcons: Record<string, string> = {
   'login.locked': 'LOCKED',
 };
 
+const AuditIcon = NAV_ITEMS.find((item) => item.path === '/audit')!.icon;
+const desktopQuery = '(min-width: 1024px)';
+const subscribeToDesktop = (notify: () => void) => {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener('change', notify);
+  return () => media.removeEventListener('change', notify);
+};
+const isDesktop = () => window.matchMedia(desktopQuery).matches;
+
+const EventDetails = ({ event }: { event: AuditEvent }) => (
+  <div className="space-y-2 text-win-body">
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">Event ID</div>
+      <div className="font-mono text-win-small break-all">{event.id}</div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">Timestamp</div>
+      <div>{formatTimestamp(event.timestamp)}</div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">Action</div>
+      <div className={`font-semibold ${actionColors[event.action] || ''}`}>{event.action}</div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">User</div>
+      <div>{event.userEmail}</div>
+      <div className="text-win-small text-muted-foreground font-mono">{event.userId}</div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">Target</div>
+      <div className="font-mono">{event.targetName || 'No target'}</div>
+      {event.targetId && (
+        <div className="text-win-small text-muted-foreground font-mono">{event.targetId}</div>
+      )}
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">Location</div>
+      <div>
+        {event.vaultName || 'No vault'}
+        {event.environmentName && (
+          <span className={isProductionEnvironment(event.environmentName) ? 'text-warning' : ''}>
+            {' / '}
+            {event.environmentName}
+          </span>
+        )}
+      </div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">IP Address</div>
+      <div className="font-mono">{event.ipAddress || 'Unknown'}</div>
+    </div>
+
+    <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+      <div className="text-win-small text-muted-foreground mb-1">User Agent</div>
+      <div className="text-win-small break-all">
+        {event.userAgent
+          ? event.userAgent.length > 100
+            ? `${event.userAgent.slice(0, 100)}…`
+            : event.userAgent
+          : 'Unknown'}
+      </div>
+    </div>
+
+    {Object.keys(event.metadata).length > 0 && (
+      <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+        <div className="text-win-small text-muted-foreground mb-1">Metadata</div>
+        <pre
+          className="font-mono text-win-small overflow-auto max-h-[80px] bg-input p-1"
+          tabIndex={0}
+          role="region"
+          aria-label="Event metadata"
+        >
+          {JSON.stringify(event.metadata, null, 2)}
+        </pre>
+      </div>
+    )}
+  </div>
+);
+
 export const AuditPage = () => {
   useDocumentTitle('Audit Log');
-  const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [exportProgress, setExportProgress] = useState<{ count: number; total: number } | null>(
+    null,
+  );
+  const [exportError, setExportError] = useState(false);
+  const desktop = useSyncExternalStore(subscribeToDesktop, isDesktop);
   const [currentPage, setCurrentPage] = useState(1);
   const [filters, setFilters] = useState({
     vault: '',
@@ -123,48 +217,102 @@ export const AuditPage = () => {
   // Fetch audit logs
   const { data, isLoading, error, refetch, isFetching } = useAuditLogs(apiFilters);
 
-  const events = useMemo(() => data?.data ?? [], [data]);
+  const events = data?.data ?? [];
+  const selectedEvent = events.find((event) => event.id === selectedId);
+  const clearSelection = () => setSelectedId(null);
+  const dialogOpen = !desktop && !!selectedEvent;
+  const dialogRef = useDialog<HTMLDivElement>(dialogOpen, clearSelection);
   const total = data?.total || 0;
   const totalPages = Math.ceil(total / pageSize);
 
+  const changePage = (page: number) => {
+    clearSelection();
+    setCurrentPage(page);
+  };
+
+  const changeFilters = (next: typeof filters) => {
+    setFilters(next);
+    changePage(1);
+  };
+
   const clearFilters = () => {
-    setFilters({
+    changeFilters({
       vault: '',
       action: '',
       user: '',
       startDate: '',
       endDate: '',
     });
-    setCurrentPage(1);
   };
 
   const hasActiveFilters = Object.values(filters).some((v) => v !== '');
 
-  const exportToCSV = useCallback(() => {
-    const headers = ['Timestamp', 'Action', 'User', 'Vault', 'Environment', 'Target', 'IP Address'];
-    const rows = events.map((e) => [
-      formatTimestamp(e.timestamp),
-      e.action,
-      e.userEmail,
-      e.vaultName || '',
-      e.environmentName || '',
-      e.targetName || '',
-      e.ipAddress || '',
-    ]);
+  const exportToCSV = async () => {
+    setExportError(false);
+    setExportProgress({ count: 0, total });
+    const exportedEvents: AuditEvent[] = [];
+    // The API caps pages at 200. Fetch 50 at a time to show export progress.
+    const exportLimit = 50;
+    // Events keep arriving, so the export stops at the moment it was asked for
+    const now = new Date().toISOString();
+    const endDate = apiFilters.endDate && apiFilters.endDate < now ? apiFilters.endDate : now;
+    try {
+      let page = 1;
+      let expectedTotal: number;
+      do {
+        const result = await auditApi.list({ ...apiFilters, endDate, page, limit: exportLimit });
+        if (page === 1) expectedTotal = result.total;
+        if (
+          result.total !== expectedTotal ||
+          result.data.length !== Math.min(exportLimit, expectedTotal - exportedEvents.length)
+        ) {
+          throw new Error('Audit results changed during export');
+        }
+        exportedEvents.push(...result.data);
+        setExportProgress({ count: exportedEvents.length, total: expectedTotal });
+        page += 1;
+      } while (exportedEvents.length < expectedTotal);
 
-    const csvContent = [
-      headers.join(','),
-      ...rows.map((row) => row.map((cell) => `"${csvCell(cell)}"`).join(',')),
-    ].join('\n');
+      if (new Set(exportedEvents.map((event) => event.id)).size !== expectedTotal) {
+        throw new Error('Audit results changed during export');
+      }
+      const headers = [
+        'Timestamp',
+        'Action',
+        'User',
+        'Vault',
+        'Environment',
+        'Target',
+        'IP Address',
+      ];
+      const rows = exportedEvents.map((e) => [
+        formatTimestamp(e.timestamp),
+        e.action,
+        e.userEmail,
+        e.vaultName || '',
+        e.environmentName || '',
+        e.targetName || '',
+        e.ipAddress || '',
+      ]);
 
-    const blob = new Blob([csvContent], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `audit-log-${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    window.URL.revokeObjectURL(url);
-  }, [events]);
+      const csvContent = [
+        headers.join(','),
+        ...rows.map((row) => row.map((cell) => `"${csvCell(cell)}"`).join(',')),
+      ].join('\n');
+
+      const blob = new Blob([csvContent], { type: 'text/csv' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `audit-log-${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setExportError(true);
+    } finally {
+      setExportProgress(null);
+    }
+  };
 
   // Build vault options from fetched data
   const vaultOptions: { value: string; label: string }[] = [
@@ -173,34 +321,37 @@ export const AuditPage = () => {
   ];
 
   return (
-    <AppLayout>
-      <div className="space-y-win-sm h-full flex flex-col">
-        {/* Page Header */}
-        <div className="win-border-raised bg-background p-2 flex items-center justify-between">
-          <div>
-            <h1 className="text-win-title font-semibold">Audit Log</h1>
-            <p className="text-win-body text-muted-foreground">
-              Who revealed, changed or exported what, and when
-            </p>
-          </div>
-          <div className="flex flex-wrap justify-end gap-1">
-            {hasActiveFilters && (
-              <Button onClick={clearFilters} className="!min-w-0 flex items-center gap-1">
-                <X size={12} />
-                Clear Filters
-              </Button>
-            )}
-            <Button
-              onClick={exportToCSV}
-              className="flex items-center gap-1"
-              disabled={events.length === 0 || isLoading}
-            >
-              <Download size={12} strokeWidth={1.5} />
-              Export CSV
+    <AppLayout
+      title="Audit Log"
+      icon={AuditIcon}
+      description="Who revealed, changed or exported what, and when"
+      actions={
+        <>
+          {hasActiveFilters && (
+            <Button onClick={clearFilters} className="!min-w-0 flex items-center gap-1">
+              <X size={12} />
+              Clear Filters
             </Button>
-          </div>
-        </div>
-
+          )}
+          <Button
+            onClick={exportToCSV}
+            className="flex items-center gap-1"
+            disabled={total === 0 || isLoading || !!exportProgress}
+          >
+            <Download size={12} strokeWidth={1.5} />
+            {exportProgress
+              ? `Exporting ${exportProgress.count} of ${exportProgress.total}...`
+              : 'Export CSV'}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-win-sm h-full flex flex-col">
+        {exportError && (
+          <p role="alert" className="win-border-groove p-2 text-warning">
+            Could not export the audit log. Try Export CSV again.
+          </p>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-win-sm flex-1 min-h-0">
           {/* Main Panel: twice the inspector, because the list drives it */}
           <div className="lg:col-span-2 min-w-0 flex flex-col">
@@ -214,7 +365,7 @@ export const AuditPage = () => {
                   <Select
                     id="audit-vault"
                     value={filters.vault}
-                    onChange={(e) => setFilters({ ...filters, vault: e.target.value })}
+                    onChange={(e) => changeFilters({ ...filters, vault: e.target.value })}
                     options={vaultOptions}
                     className="w-full"
                   />
@@ -226,7 +377,7 @@ export const AuditPage = () => {
                   <Select
                     id="audit-action"
                     value={filters.action}
-                    onChange={(e) => setFilters({ ...filters, action: e.target.value })}
+                    onChange={(e) => changeFilters({ ...filters, action: e.target.value })}
                     options={actionOptions}
                     className="w-full"
                   />
@@ -238,8 +389,8 @@ export const AuditPage = () => {
                   <Input
                     id="audit-user"
                     value={filters.user}
-                    onChange={(e) => setFilters({ ...filters, user: e.target.value })}
-                    placeholder="Search user..."
+                    onChange={(e) => changeFilters({ ...filters, user: e.target.value })}
+                    placeholder="Filter by email"
                     className="w-full"
                   />
                 </div>
@@ -251,7 +402,7 @@ export const AuditPage = () => {
                     id="audit-from"
                     type="date"
                     value={filters.startDate}
-                    onChange={(e) => setFilters({ ...filters, startDate: e.target.value })}
+                    onChange={(e) => changeFilters({ ...filters, startDate: e.target.value })}
                     className="w-full"
                   />
                 </div>
@@ -263,7 +414,7 @@ export const AuditPage = () => {
                     id="audit-to"
                     type="date"
                     value={filters.endDate}
-                    onChange={(e) => setFilters({ ...filters, endDate: e.target.value })}
+                    onChange={(e) => changeFilters({ ...filters, endDate: e.target.value })}
                     className="w-full"
                   />
                 </div>
@@ -281,30 +432,46 @@ export const AuditPage = () => {
             ) : isLoading ? (
               <LoadingState type="table" rows={8} columns={6} />
             ) : events.length === 0 ? (
-              <EmptyState type="audit" />
+              <EmptyState
+                type="audit"
+                message={hasActiveFilters ? undefined : 'No activity has been recorded.'}
+              />
             ) : (
               <div className="flex-1 win-border-sunken bg-input overflow-auto">
-                <table className="w-full min-w-[720px] text-win-body">
+                <table className="w-full md:min-w-[720px] text-win-body">
                   <thead className="sticky top-0 z-10">
                     <tr className="bg-secondary border-b border-border">
-                      <th className="text-left px-2 py-1 font-semibold w-[160px]">Timestamp</th>
-                      <th className="text-left px-2 py-1 font-semibold w-[120px]">Action</th>
+                      <th className="text-left px-2 py-1 font-semibold w-[104px] lg:w-[160px]">
+                        Timestamp
+                      </th>
+                      <th className="text-left px-2 py-1 font-semibold w-[72px] lg:w-[90px]">
+                        Action
+                      </th>
                       <th className="text-left px-2 py-1 font-semibold">Target</th>
-                      <th className="text-left px-2 py-1 font-semibold w-[160px]">User</th>
-                      <th className="text-left px-2 py-1 font-semibold w-[120px]">Vault</th>
-                      <th className="text-left px-2 py-1 font-semibold w-[80px]">Env</th>
+                      <th className="hidden md:table-cell text-left px-2 py-1 font-semibold w-[160px]">
+                        User
+                      </th>
+                      <th className="hidden md:table-cell text-left px-2 py-1 font-semibold w-[120px]">
+                        Vault
+                      </th>
+                      <th className="hidden md:table-cell text-left px-2 py-1 font-semibold w-[90px]">
+                        Env
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {events.map((event, idx) => (
                       <tr
                         key={event.id}
-                        onClick={() => setSelectedEvent(event)}
+                        onClick={(e) => {
+                          e.currentTarget.querySelector('button')?.focus();
+                          setSelectedId(event.id);
+                        }}
                         className={`border-b border-border/50 cursor-pointer ${
                           selectedEvent?.id === event.id
                             ? 'bg-primary text-primary-foreground'
                             : idx % 2 === 1
-                              ? 'bg-background hover:bg-primary/10'
+                              ? 'bg-secondary/40 hover:bg-primary/10'
                               : 'hover:bg-primary/10'
                         }`}
                       >
@@ -321,18 +488,41 @@ export const AuditPage = () => {
                           </span>
                           <div className="text-win-small">{event.action.split('.')[0]}</div>
                         </td>
-                        <td className="px-2 py-1 font-mono">{event.targetName || '—'}</td>
-                        <td className="px-2 py-1">{event.userEmail}</td>
-                        <td className="px-2 py-1">{event.vaultName || '—'}</td>
+                        <td className="px-2 py-1 font-mono">
+                          <button
+                            type="button"
+                            className="underline text-left break-all min-h-[24px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                            aria-label={`${event.action}, ${event.targetName || 'No target'}, ${formatTimestamp(event.timestamp)}`}
+                            aria-pressed={selectedEvent?.id === event.id}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                              e.preventDefault();
+                              const row = e.currentTarget.closest('tr');
+                              const next =
+                                e.key === 'ArrowUp'
+                                  ? row?.previousElementSibling
+                                  : row?.nextElementSibling;
+                              next?.querySelector('button')?.focus();
+                            }}
+                          >
+                            {event.targetName || 'No target'}
+                          </button>
+                        </td>
+                        <td className="hidden md:table-cell px-2 py-1 break-all">
+                          {event.userEmail}
+                        </td>
+                        <td className="hidden md:table-cell px-2 py-1">
+                          {event.vaultName || 'No vault'}
+                        </td>
                         <td
-                          className={`px-2 py-1 ${
+                          className={`hidden md:table-cell px-2 py-1 ${
                             isProductionEnvironment(event.environmentName) &&
                             selectedEvent?.id !== event.id
                               ? 'text-warning font-semibold'
                               : ''
                           }`}
                         >
-                          {event.environmentName || '—'}
+                          {event.environmentName || 'No environment'}
                         </td>
                       </tr>
                     ))}
@@ -351,7 +541,7 @@ export const AuditPage = () => {
                 <Button
                   className="!min-w-0 !px-2"
                   disabled={currentPage === 1 || isLoading}
-                  onClick={() => setCurrentPage((p) => p - 1)}
+                  onClick={() => changePage(currentPage - 1)}
                   aria-label="Previous page"
                 >
                   <ChevronLeft size={12} />
@@ -362,7 +552,7 @@ export const AuditPage = () => {
                 <Button
                   className="!min-w-0 !px-2"
                   disabled={currentPage >= totalPages || isLoading}
-                  onClick={() => setCurrentPage((p) => p + 1)}
+                  onClick={() => changePage(currentPage + 1)}
                   aria-label="Next page"
                 >
                   <ChevronRight size={12} />
@@ -372,103 +562,51 @@ export const AuditPage = () => {
           </div>
 
           {/* Detail Panel */}
-          <div className="min-w-0">
-            <Panel className="h-full">
-              <div className="flex items-center gap-2 mb-2">
-                <FileText size={14} strokeWidth={1.5} />
-                <h2 className="text-win-section font-semibold">Event Details</h2>
-              </div>
-
-              {selectedEvent ? (
-                <div className="space-y-2 text-win-body">
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">Event ID</div>
-                    <div className="font-mono text-win-small">{selectedEvent.id}</div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">Timestamp</div>
-                    <div>{formatTimestamp(selectedEvent.timestamp)}</div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">Action</div>
-                    <div className={`font-semibold ${actionColors[selectedEvent.action] || ''}`}>
-                      {selectedEvent.action}
-                    </div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">User</div>
-                    <div>{selectedEvent.userEmail}</div>
-                    <div className="text-win-small text-muted-foreground font-mono">
-                      {selectedEvent.userId}
-                    </div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">Target</div>
-                    <div className="font-mono">{selectedEvent.targetName || 'N/A'}</div>
-                    {selectedEvent.targetId && (
-                      <div className="text-win-small text-muted-foreground font-mono">
-                        {selectedEvent.targetId}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">Location</div>
-                    <div>
-                      {selectedEvent.vaultName || '—'}
-                      {selectedEvent.environmentName && (
-                        <span
-                          className={
-                            isProductionEnvironment(selectedEvent.environmentName)
-                              ? 'text-warning'
-                              : ''
-                          }
-                        >
-                          {' / '}
-                          {selectedEvent.environmentName}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">IP Address</div>
-                    <div className="font-mono">{selectedEvent.ipAddress || 'Unknown'}</div>
-                  </div>
-
-                  <div className="win-border-groove p-2">
-                    <div className="text-win-small text-muted-foreground mb-1">User Agent</div>
-                    <div className="text-win-small break-all">
-                      {selectedEvent.userAgent
-                        ? selectedEvent.userAgent.length > 100
-                          ? `${selectedEvent.userAgent.slice(0, 100)}…`
-                          : selectedEvent.userAgent
-                        : 'Unknown'}
-                    </div>
-                  </div>
-
-                  {Object.keys(selectedEvent.metadata).length > 0 && (
-                    <div className="win-border-groove p-2">
-                      <div className="text-win-small text-muted-foreground mb-1">Metadata</div>
-                      <pre className="font-mono text-win-small overflow-auto max-h-[80px] bg-input p-1">
-                        {JSON.stringify(selectedEvent.metadata, null, 2)}
-                      </pre>
-                    </div>
-                  )}
+          {desktop && (
+            <div className="min-w-0">
+              <Panel className="h-full">
+                <div className="flex items-center gap-2 mb-2">
+                  <AuditIcon size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <h2 className="text-win-section font-semibold">Event Details</h2>
                 </div>
-              ) : (
-                <div className="text-muted-foreground text-win-body py-4 text-center">
-                  Select an event to view details.
-                </div>
-              )}
-            </Panel>
-          </div>
+
+                {selectedEvent ? (
+                  <EventDetails event={selectedEvent} />
+                ) : (
+                  <div className="text-muted-foreground text-win-body py-4 text-center">
+                    Select an event to view details.
+                  </div>
+                )}
+              </Panel>
+            </div>
+          )}
         </div>
       </div>
+      {dialogOpen && selectedEvent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 lg:hidden">
+          <div className="absolute inset-0 bg-foreground/20" onClick={clearSelection} />
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="audit-event-title"
+            className="relative z-10 win-border-raised bg-background w-full max-w-[480px] max-h-[90vh] overflow-auto"
+          >
+            <DialogTitle
+              id="audit-event-title"
+              icon={AuditIcon}
+              title="Event Details"
+              onClose={clearSelection}
+            />
+            <div className="p-3 space-y-2">
+              <EventDetails event={selectedEvent} />
+              <div className="flex justify-end pt-2 border-t border-border">
+                <Button onClick={clearSelection}>Close</Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 };

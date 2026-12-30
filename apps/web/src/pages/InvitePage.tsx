@@ -6,6 +6,7 @@ import { AlertTriangle, Loader2, Mail, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { invitesApi } from '@/lib/api-client';
 import { RoleBadge } from '@/components/RoleBadge';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 /** Accept page for invitation links: /invite?token=... */
@@ -134,22 +135,25 @@ export const InvitePage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[460px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Mail size={14} strokeWidth={1.5} />
-            <span>Vault Console — Invitation</span>
+            <h1>Vault Console: Invitation</h1>
           </div>
         </div>
         <div className="p-win-md">{body}</div>
-        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
-          <Link to="/" className="text-win-small text-info hover:underline">
+        <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
+          <Link
+            to="/"
+            className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+          >
             Go to Vault Console
           </Link>
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 

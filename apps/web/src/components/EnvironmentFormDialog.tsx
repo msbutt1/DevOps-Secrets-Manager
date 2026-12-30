@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { Button, Input, Panel } from '@/components/win95';
@@ -63,15 +64,15 @@ export const EnvironmentFormDialog = ({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="environment-form-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[380px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Layers size={14} />
-            <span>Add Environment</span>
-          </div>
-        </div>
+        <DialogTitle
+          id="environment-form-title"
+          icon={Layers}
+          title="Add Environment"
+          onClose={onClose}
+        />
 
         {/* Content */}
         <form onSubmit={handleSubmit} className="p-3 space-y-3">

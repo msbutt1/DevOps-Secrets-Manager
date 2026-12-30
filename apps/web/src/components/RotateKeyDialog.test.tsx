@@ -14,7 +14,7 @@ function show() {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <RotateKeyDialog vault={vault} isOpen onClose={onClose} />
+      <RotateKeyDialog vault={vault} secretCount={3} isOpen onClose={onClose} />
     </QueryClientProvider>,
   );
   return onClose;

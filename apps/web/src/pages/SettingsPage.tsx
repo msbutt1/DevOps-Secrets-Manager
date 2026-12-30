@@ -1,3 +1,6 @@
+import { DialogTitle } from '@/components/DialogTitle';
+import { CopyButton } from '@/components/CopyButton';
+import { NAV_ITEMS } from '@/lib/navigation';
 import { useCallback, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { useAuth } from '@/contexts/AuthContext';
@@ -56,13 +59,14 @@ export const SettingsPage = () => {
   };
 
   const closeDialog = useCallback(() => {
+    if (isSubmitting) return;
     setShowPasswordDialog(false);
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setError(null);
     setSuccess(false);
-  }, []);
+  }, [isSubmitting]);
   const passwordDialogRef = useDialog<HTMLDivElement>(showPasswordDialog, closeDialog);
 
   const formatDate = (dateStr?: string) => {
@@ -75,14 +79,12 @@ export const SettingsPage = () => {
   };
 
   return (
-    <AppLayout>
+    <AppLayout
+      title="Settings"
+      icon={NAV_ITEMS.find((item) => item.path === '/settings')!.icon}
+      description="Your profile, password and signed-in sessions"
+    >
       <div className="space-y-win-sm">
-        {/* Page Header */}
-        <div className="win-border-raised bg-background p-2">
-          <h1 className="text-win-title font-semibold">User Settings</h1>
-          <p className="text-win-body text-muted-foreground">Account information and preferences</p>
-        </div>
-
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-win-sm">
           {/* Profile Panel */}
           <div className="min-w-0">
@@ -93,24 +95,26 @@ export const SettingsPage = () => {
               </div>
 
               <div className="space-y-3">
-                <div className="win-border-groove p-2">
-                  <div className="text-win-small text-muted-foreground mb-1">User ID</div>
-                  <div className="font-mono text-win-body">{user?.id || 'N/A'}</div>
-                </div>
-
-                <div className="win-border-groove p-2">
+                <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
                   <div className="text-win-small text-muted-foreground mb-1">Name</div>
                   <div className="text-win-body font-semibold">{user?.name || 'N/A'}</div>
                 </div>
 
-                <div className="win-border-groove p-2">
+                <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
                   <div className="text-win-small text-muted-foreground mb-1">Email Address</div>
                   <div className="text-win-body">{user?.email || 'N/A'}</div>
                 </div>
 
-                <div className="win-border-groove p-2">
+                <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
                   <div className="text-win-small text-muted-foreground mb-1">Account Created</div>
                   <div className="text-win-body">{formatDate(user?.createdAt)}</div>
+                </div>
+                <div className="border-b border-border/50 pb-2 last:border-b-0 last:pb-0">
+                  <div className="text-win-small text-muted-foreground mb-1">User ID</div>
+                  <div className="flex items-center gap-2">
+                    <div className="font-mono text-win-body break-all">{user?.id || 'N/A'}</div>
+                    {user?.id && <CopyButton value={user.id} label="Copy user ID" />}
+                  </div>
                 </div>
               </div>
             </Panel>
@@ -131,8 +135,8 @@ export const SettingsPage = () => {
                   <span className="text-success font-semibold">Active</span>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span>Auth Method:</span>
-                  <span className="text-muted-foreground">Email/Password</span>
+                  <span>Sign-in method:</span>
+                  <span className="text-muted-foreground">Email and password</span>
                 </div>
               </div>
 
@@ -156,7 +160,7 @@ export const SettingsPage = () => {
                     <div
                       key={org.id}
                       className={`px-2 py-1 border-b border-border/50 ${
-                        idx % 2 === 1 ? 'bg-background' : ''
+                        idx % 2 === 1 ? 'bg-secondary/40' : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -201,27 +205,32 @@ export const SettingsPage = () => {
             aria-labelledby="password-title"
             className="relative z-10 win-border-raised bg-background w-full max-w-[400px] max-h-[90vh] overflow-auto animate-win-open"
           >
-            <div className="win-title-bar">
-              <div className="flex items-center gap-2">
-                <Shield size={14} strokeWidth={1.5} />
-                <span id="password-title">Change Password</span>
-              </div>
-            </div>
+            <DialogTitle
+              id="password-title"
+              icon={Shield}
+              title="Change Password"
+              onClose={closeDialog}
+              closeDisabled={isSubmitting}
+            />
 
             <div className="p-win-md">
               {success ? (
-                <div role="status" className="flex items-center gap-3 py-4">
-                  <Check size={24} className="text-success" strokeWidth={1.5} />
-                  <div>
-                    <p className="text-win-body">Password changed successfully!</p>
-                    <p className="text-win-small text-muted-foreground">
-                      Your other sessions have been signed out.
-                    </p>
+                <>
+                  <div role="status" className="flex items-center gap-3 py-4">
+                    <Check size={24} className="text-success" strokeWidth={1.5} />
+                    <div>
+                      <p className="text-win-body">Password changed.</p>
+                      <p className="text-win-small text-muted-foreground">
+                        Your other sessions have been signed out.
+                      </p>
+                    </div>
                   </div>
-                  <Button className="ml-auto" onClick={closeDialog}>
-                    Close
-                  </Button>
-                </div>
+                  <div className="flex justify-end gap-2 pt-2 border-t border-border">
+                    <Button autoFocus onClick={closeDialog}>
+                      Close
+                    </Button>
+                  </div>
+                </>
               ) : (
                 <form onSubmit={handleChangePassword} className="space-y-3">
                   {error && (
@@ -287,14 +296,14 @@ export const SettingsPage = () => {
                   </div>
 
                   <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                    <Button type="button" onClick={closeDialog} disabled={isSubmitting}>
-                      Cancel
-                    </Button>
                     <Button
                       type="submit"
                       disabled={isSubmitting || !currentPassword || !newPassword}
                     >
                       {isSubmitting ? 'Changing...' : 'Change Password'}
+                    </Button>
+                    <Button type="button" onClick={closeDialog} disabled={isSubmitting}>
+                      Cancel
                     </Button>
                   </div>
                 </form>

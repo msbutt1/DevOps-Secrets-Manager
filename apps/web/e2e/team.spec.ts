@@ -15,6 +15,8 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
   await registerAndVerify(owner, 'Team Owner', ownerEmail);
   await login(owner, ownerEmail);
   await owner.getByRole('link', { name: 'Vaults' }).first().click();
+  // The dashboard has a New Vault button too
+  await expect(owner.getByRole('heading', { name: 'Vaults', level: 1 })).toBeVisible();
   await owner.getByRole('button', { name: /New Vault/ }).click();
   await owner.getByPlaceholder('e.g., production-secrets').fill(vaultName);
   await owner.getByRole('button', { name: 'Create', exact: true }).click();
@@ -50,7 +52,7 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
   await viewer.locator('#password').fill(PASSWORD);
   await viewer.locator('#confirmPassword').fill(PASSWORD);
   await viewer.getByRole('button', { name: 'Register' }).click();
-  await expect(viewer.getByRole('heading', { name: 'System Dashboard' })).toBeVisible();
+  await expect(viewer.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 
   // The link is single use
   const reuse = await viewerContext.newPage();
@@ -64,7 +66,7 @@ test('an invited viewer joins through the invitation link and cannot reveal secr
   await owner.getByPlaceholder('user@company.com').fill(viewerEmail);
   await owner.locator('select').first().selectOption('viewer');
   await owner.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(owner.getByRole('cell', { name: new RegExp(viewerEmail) })).toBeVisible();
+  await expect(owner.getByRole('cell', { name: new RegExp(`^${viewerEmail}`) })).toBeVisible();
 
   // The viewer sees the secret's name but has no way to reveal it
   await openVault(viewer, vaultName);

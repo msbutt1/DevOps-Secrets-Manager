@@ -1,3 +1,4 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useEffect, useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { AlertTriangle, XCircle, Info } from 'lucide-react';
@@ -14,6 +15,8 @@ interface ConfirmDialogProps {
   confirmText?: string;
   /** What the typed text names, shown in the prompt (default "name") */
   confirmTextLabel?: string;
+  /** The action has started; it must not start twice */
+  isBusy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -33,6 +36,7 @@ export const ConfirmDialog = ({
   cancelLabel = 'Cancel',
   confirmText,
   confirmTextLabel = 'name',
+  isBusy = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) => {
@@ -59,12 +63,10 @@ export const ConfirmDialog = ({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
         className="relative z-10 win-border-raised bg-background w-full max-w-[340px] max-h-[90vh] overflow-auto animate-win-open"
       >
-        {/* Title Bar */}
-        <div className="win-title-bar">
-          <span>{title}</span>
-        </div>
+        <DialogTitle id="confirm-dialog-title" icon={Icon} title={title} onClose={onCancel} />
 
         {/* Content */}
         <div className="p-3">
@@ -91,7 +93,7 @@ export const ConfirmDialog = ({
           )}
 
           <div className="flex justify-end gap-2 mt-4 pt-2 border-t border-border">
-            <Button onClick={onConfirm} disabled={!canConfirm}>
+            <Button onClick={onConfirm} disabled={!canConfirm || isBusy}>
               {confirmLabel}
             </Button>
             <Button onClick={onCancel}>{cancelLabel}</Button>

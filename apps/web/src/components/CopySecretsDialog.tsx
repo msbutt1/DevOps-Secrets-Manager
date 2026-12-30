@@ -1,10 +1,11 @@
+import { DialogTitle } from '@/components/DialogTitle';
 import { useState } from 'react';
 import { useDialog } from '@/hooks/use-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { Copy, AlertTriangle } from 'lucide-react';
 import { Button, Select } from '@/components/win95';
 import { secretsApi } from '@/lib/api-client';
-import { secretKeys, useSecrets } from '@/hooks/use-secrets';
+import { refreshSecrets, useSecrets } from '@/hooks/use-secrets';
 import type { Environment, ImportResult } from '@/types/api';
 
 interface CopySecretsDialogProps {
@@ -47,7 +48,7 @@ export const CopySecretsDialog = ({
         setPreview(result);
       } else {
         setDone(result);
-        queryClient.invalidateQueries({ queryKey: secretKeys.all });
+        refreshSecrets(queryClient);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Copy failed');
@@ -76,15 +77,12 @@ export const CopySecretsDialog = ({
         className="relative z-10 win-border-raised bg-background w-full max-w-[520px] max-h-[90vh] overflow-auto"
         aria-labelledby="copy-secrets-title"
       >
-        <div className="win-title-bar">
-          <div className="flex items-center gap-2">
-            <Copy size={14} />
-            <span id="copy-secrets-title">Copy secrets into {targetName}</span>
-          </div>
-          <button onClick={onClose} className="text-win-small px-2" aria-label="Close">
-            X
-          </button>
-        </div>
+        <DialogTitle
+          id="copy-secrets-title"
+          icon={Copy}
+          title={`Copy secrets into ${targetName}`}
+          onClose={onClose}
+        />
 
         <div className="p-3 space-y-2">
           {sources.length === 0 ? (
@@ -108,7 +106,12 @@ export const CopySecretsDialog = ({
                 />
               </div>
 
-              <div className="win-border-sunken bg-input max-h-[180px] overflow-auto p-1">
+              <div
+                className="win-border-sunken bg-input max-h-[180px] overflow-auto p-1"
+                tabIndex={done || sourceSecrets.length === 0 ? 0 : undefined}
+                role="region"
+                aria-label="Secrets in the source environment"
+              >
                 {isLoading && <p className="text-win-small text-muted-foreground">Loading...</p>}
                 {!isLoading && sourceSecrets.length === 0 && (
                   <p className="text-win-small text-muted-foreground">
@@ -130,7 +133,7 @@ export const CopySecretsDialog = ({
               </div>
               <p className="text-win-small text-muted-foreground">
                 {selected.size === 0
-                  ? 'Nothing selected: every key is copied.'
+                  ? 'Leave all keys unchecked to copy every secret.'
                   : `${selected.size} key(s) selected.`}{' '}
                 Values are decrypted and encrypted again for this environment; both sides are
                 recorded in the audit log.
@@ -183,7 +186,6 @@ export const CopySecretsDialog = ({
           )}
 
           <div className="flex justify-end gap-2 pt-2 border-t border-border">
-            <Button onClick={onClose}>{done ? 'Close' : 'Cancel'}</Button>
             {!done &&
               sources.length > 0 &&
               (preview ? (
@@ -198,6 +200,7 @@ export const CopySecretsDialog = ({
                   {busy ? 'Checking...' : 'Preview'}
                 </Button>
               ))}
+            <Button onClick={onClose}>{done ? 'Close' : 'Cancel'}</Button>
           </div>
         </div>
       </div>

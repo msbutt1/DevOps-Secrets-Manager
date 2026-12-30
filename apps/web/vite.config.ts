@@ -19,13 +19,18 @@ function publicSite(siteUrl: string): Plugin {
       outDir = path.resolve(config.root, config.build.outDir);
     },
     transformIndexHtml(html) {
+      // Only the front page sets its largest text in this font
+      const preload = `<link rel="preload" href="/fonts/pixelify-sans-latin.woff2" as="font" type="font/woff2" crossorigin />`;
       const tags = siteUrl
         ? `<link rel="canonical" href="${siteUrl}/" />
     <meta property="og:url" content="${siteUrl}/" />
     <meta property="og:image" content="${siteUrl}/landing/share.png" />
     <meta name="twitter:card" content="summary_large_image" />`
         : '';
-      return html.replace(/<!-- private:start -->[\s\S]*?<!-- private:end -->/, tags);
+      return html.replace(
+        /<!-- private:start -->[\s\S]*?<!-- private:end -->/,
+        `${preload}\n    ${tags}`,
+      );
     },
     // After Vite has copied public/, whose robots.txt disallows everything
     closeBundle() {

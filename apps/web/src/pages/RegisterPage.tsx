@@ -8,6 +8,7 @@ import { authApi, invitesApi } from '@/lib/api-client';
 import { passwordProblem } from '@/lib/password';
 import { PasswordStrengthHint } from '@/components/PasswordStrengthHint';
 import { ResendVerificationButton } from '@/components/ResendVerificationButton';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 export const RegisterPage = () => {
@@ -75,12 +76,12 @@ export const RegisterPage = () => {
 
   if (success) {
     return (
-      <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-        <div className="win-border-raised bg-background w-full max-w-[400px]">
+      <SignedOutFrame>
+        <div className="win-border-raised bg-background w-full">
           <div className="win-title-bar">
             <div className="flex items-center gap-2">
               <Shield size={14} strokeWidth={1.5} />
-              <span>Vault Console — Registration Complete</span>
+              <h1>Vault Console: Registration Complete</h1>
             </div>
           </div>
 
@@ -107,24 +108,24 @@ export const RegisterPage = () => {
             </div>
           </div>
 
-          <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
+          <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
             <span className="text-win-small text-muted-foreground">
               Check your email to continue
             </span>
           </div>
         </div>
-      </div>
+      </SignedOutFrame>
     );
   }
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         {/* Title Bar */}
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Register</span>
+            <h1>Vault Console: Register</h1>
           </div>
         </div>
 
@@ -250,7 +251,10 @@ export const RegisterPage = () => {
             </p>
 
             <div className="flex justify-between items-center gap-2 pt-2 border-t border-border">
-              <Link to="/login" className="text-win-small text-info hover:underline">
+              <Link
+                to="/login"
+                className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+              >
                 Already have an account?
               </Link>
               <Button type="submit" disabled={isSubmitting || !email || !password || !name}>
@@ -261,13 +265,16 @@ export const RegisterPage = () => {
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
-          <Link to="/legal" className="text-win-small text-info hover:underline">
+        <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
+          <Link
+            to="/legal"
+            className="inline-flex min-h-[24px] items-center text-win-small text-info hover:underline"
+          >
             Privacy and terms
           </Link>
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 

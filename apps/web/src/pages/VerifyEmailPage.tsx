@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Button, Panel } from '@/components/win95';
 import { Shield, AlertTriangle, Check, Loader2 } from 'lucide-react';
 import { authApi } from '@/lib/api-client';
+import { SignedOutFrame } from '@/components/SignedOutFrame';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 export const VerifyEmailPage = () => {
@@ -35,13 +36,13 @@ export const VerifyEmailPage = () => {
   }, [token]);
 
   return (
-    <div className="min-h-screen bg-desktop flex items-center justify-center p-4">
-      <div className="win-border-raised bg-background w-full max-w-[400px]">
+    <SignedOutFrame>
+      <div className="win-border-raised bg-background w-full">
         {/* Title Bar */}
         <div className="win-title-bar">
           <div className="flex items-center gap-2">
             <Shield size={14} strokeWidth={1.5} />
-            <span>Vault Console — Email Verification</span>
+            <h1>Vault Console: Verify Email</h1>
           </div>
         </div>
 
@@ -107,7 +108,7 @@ export const VerifyEmailPage = () => {
         </div>
 
         {/* Status Bar */}
-        <div className="win-border-raised bg-background-secondary min-h-[26px] flex items-center px-2 border-t-0">
+        <div className="border-t border-border bg-background-secondary min-h-[26px] flex items-center px-2">
           <span className="text-win-small text-muted-foreground">
             {status === 'loading'
               ? 'Processing...'
@@ -117,7 +118,7 @@ export const VerifyEmailPage = () => {
           </span>
         </div>
       </div>
-    </div>
+    </SignedOutFrame>
   );
 };
 
