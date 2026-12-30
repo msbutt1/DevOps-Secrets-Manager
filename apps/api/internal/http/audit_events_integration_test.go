@@ -25,6 +25,12 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 	api.MustDo(http.StatusOK, "POST", "/auth/sessions/revoke-others", f.owner.Token, nil)
 	api.MustDo(http.StatusOK, "POST", "/auth/change-password", f.owner.Token, map[string]string{"current_password": apitest.TestPassword, "new_password": apitest.TestPassword + "-2"})
 	api.MustDo(http.StatusOK, "POST", "/auth/change-password", f.owner.Token, map[string]string{"current_password": apitest.TestPassword + "-2", "new_password": apitest.TestPassword})
+	// Two-factor: on, new recovery codes, then off with one of them
+	u := &mfaUser{User: f.owner, api: api, secret: setupMFA(t, api, f.owner)}
+	api.MustDo(http.StatusOK, "POST", "/auth/mfa/enable", f.owner.Token, map[string]string{"code": u.code(t)})
+	var recovery recoveryCodesBody
+	api.MustDo(http.StatusOK, "POST", "/auth/mfa/recovery-codes", f.owner.Token, map[string]string{"password": apitest.TestPassword, "code": u.code(t)}).Decode(t, &recovery)
+	api.MustDo(http.StatusNoContent, "POST", "/auth/mfa/disable", f.owner.Token, map[string]string{"password": apitest.TestPassword, "code": recovery.RecoveryCodes[0]})
 	api.MustDo(http.StatusNoContent, "DELETE", "/secrets/"+f.createSecret(t, f.envID, "TEMP", "x"), f.owner.Token, nil)
 	api.MustDo(http.StatusNoContent, "DELETE", "/envs/"+f.createEnv(t, f.vaultID, "scratch"), f.owner.Token, nil)
 
@@ -81,6 +87,10 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 	}
 	var missing []string
 	for _, action := range audit.Actions {
+		// Written only by "keys accept-audit-gap", never by the API (see audit/gap_integration_test.go)
+		if action == audit.ActionAuditGapAccepted {
+			continue
+		}
 		if _, ok := seen[action]; !ok {
 			missing = append(missing, action)
 		}

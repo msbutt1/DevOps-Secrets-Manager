@@ -7,6 +7,8 @@ import type {
   ChangePasswordRequest,
   ChangePasswordResponse,
   AuthTokens,
+  MfaSetup,
+  RecoveryCodes,
   User,
   Vault,
   VaultCreateRequest,
@@ -49,6 +51,15 @@ import type {
 import { toCamelCase, toSnakeCase } from './case-transform';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+
+/** Carries one request to the API. The demo replaces it with an in-memory fake. */
+export type Transport = (endpoint: string, init: RequestInit) => Promise<Response>;
+
+let transport: Transport = (endpoint, init) => fetch(`${API_BASE_URL}${endpoint}`, init);
+
+export const setTransport = (next: Transport) => {
+  transport = next;
+};
 
 /** An error response from the API, keeping its machine-readable code (e.g. `email_not_verified`). */
 export class ApiRequestError extends Error {
@@ -120,7 +131,7 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
   }
 
   const hadSession = !!accessToken;
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+  const response = await transport(endpoint, {
     ...transformedOptions,
     headers,
     credentials: 'include',
@@ -131,9 +142,11 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
     try {
       await refreshAccessToken();
       return apiFetch<T>(endpoint, options, false);
-    } catch {
+    } catch (error) {
+      // Only an answer that says the session is over ends it; a busy or restarting server does not
+      if (!(error instanceof SessionEndedError)) throw error;
       clearTokens();
-      throw new Error('Session expired. Please login again.');
+      throw error;
     }
   }
 
@@ -156,12 +169,26 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
 }
 
 const postRefresh = () =>
-  fetch(`${API_BASE_URL}/auth/refresh`, {
+  transport('/auth/refresh', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
     body: '{}',
   });
+
+/**
+ * Whether the API itself says that the session is over. Any other refusal may come from something
+ * in front of the API, and says nothing about the session.
+ */
+export const isSessionOver = (status: number, code?: string) =>
+  status === 401 && ['invalid_token', 'token_expired', 'token_revoked'].includes(code ?? '');
+
+/** The refresh cookie is missing, expired or revoked. */
+export class SessionEndedError extends Error {
+  constructor() {
+    super('Session expired. Please login again.');
+  }
+}
 
 // Exchanges the refresh cookie for a new access token (and a rotated cookie)
 async function refreshAccessToken(): Promise<AuthTokens> {
@@ -179,7 +206,15 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       response = await postRefresh();
     }
     if (!response.ok) {
-      throw new Error('Refresh failed');
+      const { error } = (await response.json().catch(() => ({}))) as Partial<ApiError>;
+      if (isSessionOver(response.status, error)) {
+        throw new SessionEndedError();
+      }
+      throw new ApiRequestError(
+        'The server is busy or restarting. Try again in a moment.',
+        'unavailable',
+        response.status,
+      );
     }
     const tokens = toCamelCase<AuthTokens>(await response.json());
     setTokens(tokens);
@@ -252,17 +287,40 @@ export const authApi = {
     }
   },
 
-  me: (): Promise<User> => apiFetch<User>('/auth/me'),
+  // Reading can safely be given up and tried again
+  me: (): Promise<User> => apiFetch<User>('/auth/me', { signal: AbortSignal.timeout(15_000) }),
+
+  mfaSetup: (password: string): Promise<MfaSetup> =>
+    apiFetch<MfaSetup>('/auth/mfa/setup', { method: 'POST', body: JSON.stringify({ password }) }),
+
+  mfaEnable: (code: string): Promise<RecoveryCodes> =>
+    apiFetch<RecoveryCodes>('/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) }),
+
+  mfaDisable: (password: string, code: string): Promise<void> =>
+    apiFetch<void>('/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
+
+  mfaReplaceRecoveryCodes: (password: string, code: string): Promise<RecoveryCodes> =>
+    apiFetch<RecoveryCodes>('/auth/mfa/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    }),
 
   refresh: refreshAccessToken,
 
-  /** Restores the session after a page load from the refresh cookie; false when there is none. */
+  /**
+   * Restores the session after a page load from the refresh cookie; false when there is none.
+   * Throws when the server could not say, which is worth another try.
+   */
   restoreSession: async (): Promise<boolean> => {
     try {
       await refreshAccessToken();
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof SessionEndedError) return false;
+      throw error;
     }
   },
 };

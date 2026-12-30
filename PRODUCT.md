@@ -17,9 +17,9 @@ Plain and specific. Name the thing and what happens to it. Say what is not prote
 ## Facts the interface must never blur
 - The API server holds the master key and can decrypt everything. This is not zero-knowledge.
 - Not independently audited. One maintainer.
-- The audit log records access; it is not tamper-evident against someone who can write to the database.
+- The audit log records access and can be checked for tampering with `keys verify-audit`. It does not prevent tampering, and it cannot notice an older copy of the database unless the head was noted outside it.
 - Names, descriptions and labels are not encrypted.
-- There is no multi-factor authentication or single sign-on.
+- Two-factor login is optional and cannot be required. There is no single sign-on.
 
 ## Modes
 - Console: operate. Density, scanning and keyboard come first.

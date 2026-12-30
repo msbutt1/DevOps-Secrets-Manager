@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // Action constants define the types of auditable actions. The same names, in the same order,
@@ -43,6 +44,14 @@ const (
 	ActionTokenRevoked         = "token.revoked"
 	// ActionEnvExported records reading every value in an environment at once (service tokens).
 	ActionEnvExported = "env.exported"
+	// ActionAuditGapAccepted records an operator taking unnumbered entries into the chain
+	// (keys accept-audit-gap). It has no actor.
+	ActionAuditGapAccepted = "audit.gap_accepted"
+
+	ActionMFAEnabled               = "user.mfa_enabled"
+	ActionMFADisabled              = "user.mfa_disabled"
+	ActionMFARecoveryUsed          = "user.mfa_recovery_used"
+	ActionMFARecoveryCodesReplaced = "user.mfa_recovery_codes_replaced"
 )
 
 // Actions lists every action the API records.
@@ -78,6 +87,11 @@ var Actions = []string{
 	ActionPasswordReset,
 	ActionSecretRestored,
 	ActionEnvImported,
+	ActionAuditGapAccepted,
+	ActionMFAEnabled,
+	ActionMFADisabled,
+	ActionMFARecoveryUsed,
+	ActionMFARecoveryCodesReplaced,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID
@@ -142,5 +156,7 @@ type QueryFilters struct {
 // Repository defines the interface for audit log data access
 type Repository interface {
 	Append(ctx context.Context, entry *AuditEntry) error
+	// AppendTx appends an entry as the last step of tx, for a change that must not happen without it.
+	AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
 }

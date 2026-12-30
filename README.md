@@ -37,6 +37,12 @@ The web app is then on <http://localhost:5173> and the API on <http://localhost:
 - `make seed` creates demo users, vaults, environments and secrets through the API
 - `make dev` runs the API and the web app together
 
+### Demo without a server
+
+A build with `VITE_PUBLIC_SITE=true` serves the console under `/demo` on made-up data held in the
+browser tab: no login, no API, reset on reload. See
+[docs/operations.md](docs/operations.md#the-in-browser-demo).
+
 ## Screenshots
 
 | | |
@@ -60,7 +66,7 @@ flowchart LR
   end
 
   api["REST API<br/>Go, chi"]
-  db[("PostgreSQL 17<br/>ciphertext only")]
+  db[("PostgreSQL 17<br/>values encrypted")]
   kek(["Master key<br/>MASTER_KEK, env var"])
 
   web -- "JWT in memory,<br/>refresh in HttpOnly cookie" --> api
@@ -101,7 +107,8 @@ rotated without re-entering a value — see [Security model](#security-model).
 
 **Operations**
 - An audit log of every reveal, export, change, key rotation, login and lockout, filterable by
-  vault, action, person and date
+  vault, action, person and date, and checkable for tampering with
+  [`keys verify-audit`](docs/operations.md#checking-the-audit-log)
 - A health map on the dashboard: one block per secret, marked expired, overdue, due soon, on
   schedule or without a schedule, with a list view and full keyboard use
 - Counts, alerts and recent activity built from real data
@@ -133,7 +140,21 @@ The web app is served on http://localhost:3000 and the API on http://localhost:8
 `APP_ENV=development` and no SMTP settings, the verification link for a new account is printed
 in the API logs (`docker compose logs api`).
 
+Each release also publishes images, run with `docker-compose.release.yml`; see
+[Releases and upgrades](docs/operations.md#releases-and-upgrades).
+
 ### Installing the CLI
+
+Each [release](https://github.com/msbutt1/DevOps-Secrets-Manager/releases) has archives for
+Linux (x86_64 and aarch64), macOS and Windows, each with a `.sha256` file. To check a download:
+
+```bash
+sha256sum -c secrets-v1.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify secrets-v1.2.0-x86_64-unknown-linux-gnu.tar.gz --repo msbutt1/DevOps-Secrets-Manager
+```
+
+The second command proves the file was built by this repository's release workflow. Or build it
+from source:
 
 ```bash
 make cli                       # builds apps/cli/target/release/secrets
@@ -200,6 +221,10 @@ development and nginx in Docker). `docs/openapi.yaml` describes every endpoint.
 | POST | `/auth/login` | Log in |
 | POST | `/auth/refresh` | Exchange a refresh token for new tokens |
 | POST | `/auth/logout` | Revoke a refresh token |
+| POST | `/auth/mfa/setup` | Start two-factor setup: returns a secret for an authenticator app |
+| POST | `/auth/mfa/enable` | Turn two-factor login on; returns recovery codes, signs out other sessions |
+| POST | `/auth/mfa/disable` | Turn it off (password and a code) |
+| POST | `/auth/mfa/recovery-codes` | Replace the recovery codes |
 | GET | `/auth/me` | Current user and organizations |
 | POST | `/auth/change-password` | Change password (signs out other sessions) |
 | GET | `/auth/sessions` | List your signed-in sessions |
@@ -264,11 +289,12 @@ master key can be replaced without re-encrypting secret values:
    `MASTER_KEK`, set `MASTER_KEK_VERSION=2`, and restart the API. New vaults use version 2;
    existing ones are still read with version 1.
 3. Run `make rotate-kek` (or `keys rotate-kek` in the API image). It re-wraps every vault's data
-   key, including deleted vaults, one vault per transaction; it is safe to run again if interrupted.
-4. When `make keys-status` shows no vault on version 1, remove it from `MASTER_KEK_PREVIOUS` and
+   key, including deleted vaults, one vault per transaction, and the audit log chain's key, and
+   re-encrypts two-factor secrets; it is safe to run again if interrupted.
+4. When `make keys-status` shows nothing on version 1, remove it from `MASTER_KEK_PREVIOUS` and
    restart.
 
-The API refuses to start if any vault uses a version that is not configured, so a key cannot be
+The API refuses to start if any vault or two-factor secret uses a version that is not configured, so a key cannot be
 dropped too early.
 
 ### Rotating a vault's data key
@@ -278,6 +304,17 @@ master key), an owner or admin can give the vault a new data key with **Rotate K
 `POST /vaults/{id}/rotate-key`. Every secret value in the vault, including deleted ones, is
 re-encrypted in one transaction and the old key is discarded. Writes that race with the rotation
 wait for it and retry under the new key. The rotation is recorded as `vault.key_rotated`.
+
+### Two-factor login
+
+Anyone can turn it on under **Settings, Security**: scan the QR code with an authenticator app
+(it is drawn in the browser; nothing is sent anywhere else), enter a code, and save the ten
+recovery codes, which are shown only once. From then on the web app and `secrets login` ask for
+a code after the password. Service tokens are not affected.
+
+Someone who has lost both the authenticator and the recovery codes needs the person who runs the
+server. Check who is asking first, then run `keys disable-mfa <email>`
+(see [docs/operations.md](docs/operations.md#two-factor-lockouts)).
 
 ### Sessions and tokens
 
@@ -457,7 +494,7 @@ devops-secrets-manager/
 ### Common issues
 
 **Port already in use**
-Compose publishes PostgreSQL on 5433, the API on 8080 and the web app on 3000; `make db` also
+Compose publishes PostgreSQL on 5433 (this machine only), the API on 8080 and the web app on 3000; `make db` also
 uses 5433, so stop one before starting the other (`make db-stop`).
 
 **Database fails to start after upgrading**

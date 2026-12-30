@@ -24,6 +24,8 @@ type LoginRequest struct {
 	Password string `json:"password"`
 	// UseCookie asks for the refresh token in an HttpOnly cookie instead of the body (web app).
 	UseCookie bool `json:"use_cookie"`
+	// Code is the two-factor code or a recovery code, for accounts that ask for one.
+	Code string `json:"code"`
 }
 
 type RegisterRequest struct {
@@ -78,6 +80,7 @@ type UserProfileDTO struct {
 	Name          string                `json:"name"`
 	CreatedAt     time.Time             `json:"created_at"`
 	Organizations []UserOrganizationDTO `json:"organizations"`
+	MFAEnabled    bool                  `json:"mfa_enabled"`
 }
 
 type UserOrganizationDTO struct {
@@ -116,7 +119,7 @@ func (h *AuthHandlers) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	authResp, err := h.authService.Login(r.Context(), req.Email, req.Password)
+	authResp, err := h.authService.Login(r.Context(), req.Email, req.Password, req.Code)
 	if err != nil {
 		h.handleAuthError(w, r, err)
 		return
@@ -202,6 +205,7 @@ func (h *AuthHandlers) HandleMe(w http.ResponseWriter, r *http.Request) {
 		Name:          profile.Name,
 		CreatedAt:     profile.CreatedAt,
 		Organizations: orgs,
+		MFAEnabled:    profile.MFAEnabled,
 	})
 }
 
@@ -498,6 +502,16 @@ func (h *AuthHandlers) handleAuthError(w http.ResponseWriter, r *http.Request, e
 	case errors.As(err, &locked):
 		w.Header().Set("Retry-After", strconv.Itoa(int(locked.RetryAfter().Seconds())))
 		h.respondError(w, http.StatusTooManyRequests, "account_locked", "Too many failed login attempts. Try again in "+locked.RetryAfter().String()+".")
+	case errors.Is(err, auth.ErrMFARequired):
+		h.respondError(w, http.StatusUnauthorized, "mfa_required", "This account uses two-factor login. Enter a code from your authenticator app or a recovery code. If there is no field for it, reload the page or update the command line tool.")
+	case errors.Is(err, auth.ErrInvalidMFACode):
+		h.respondError(w, http.StatusUnauthorized, "invalid_mfa_code", invalidMFACodeMessage)
+	case errors.Is(err, auth.ErrMFAAlreadyEnabled):
+		h.respondError(w, http.StatusConflict, "mfa_already_enabled", "Two-factor login is already on")
+	case errors.Is(err, auth.ErrMFANotEnabled):
+		h.respondError(w, http.StatusConflict, "mfa_not_enabled", "Two-factor login is not on")
+	case errors.Is(err, auth.ErrMFANotPending):
+		h.respondError(w, http.StatusConflict, "mfa_not_pending", "Start two-factor setup first")
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		h.respondError(w, http.StatusUnauthorized, "invalid_credentials", "Invalid email or password")
 	case errors.Is(err, auth.ErrInvalidToken):

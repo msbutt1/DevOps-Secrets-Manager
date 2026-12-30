@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -73,6 +74,8 @@ type UserProfile struct {
 	Email     string
 	Name      string
 	CreatedAt time.Time
+	// MFAEnabled reports whether logging in also needs a two-factor code.
+	MFAEnabled bool
 }
 
 // RegisterRequest represents a user registration request
@@ -94,7 +97,13 @@ type RegisterResult struct {
 
 // AuthService defines the interface for authentication operations
 type AuthService interface {
-	Login(ctx context.Context, email, password string) (*AuthResponse, error)
+	// Login takes a two-factor code (authenticator or recovery) for accounts that need one; it is
+	// empty otherwise.
+	Login(ctx context.Context, email, password, code string) (*AuthResponse, error)
+	SetupMFA(ctx context.Context, userID uuid.UUID, password string) (*MFASetup, error)
+	EnableMFA(ctx context.Context, userID, currentSession uuid.UUID, code string) ([]string, error)
+	DisableMFA(ctx context.Context, userID uuid.UUID, password, code string) error
+	ReplaceRecoveryCodes(ctx context.Context, userID uuid.UUID, password, code string) ([]string, error)
 	Refresh(ctx context.Context, refreshToken string) (*AuthResponse, error)
 	Logout(ctx context.Context, refreshToken string) error
 	Me(ctx context.Context, userID uuid.UUID) (*UserProfile, error)
@@ -132,6 +141,8 @@ type authService struct {
 	logger                *slog.Logger
 	auditService          audit.AuditService
 	invites               organizations.InviteService
+	// keyring seals the two-factor secrets.
+	keyring *crypto.Keyring
 }
 
 // NewAuthService creates a new authentication service
@@ -147,6 +158,7 @@ func NewAuthService(
 	logger *slog.Logger,
 	auditService audit.AuditService,
 	invites organizations.InviteService,
+	keyring *crypto.Keyring,
 ) AuthService {
 	return &authService{
 		userRepo:              userRepo,
@@ -161,11 +173,12 @@ func NewAuthService(
 		logger:                logger,
 		auditService:          auditService,
 		invites:               invites,
+		keyring:               keyring,
 	}
 }
 
 // Login authenticates a user and returns access and refresh tokens
-func (s *authService) Login(ctx context.Context, email, password string) (*AuthResponse, error) {
+func (s *authService) Login(ctx context.Context, email, password, code string) (*AuthResponse, error) {
 	// Get user by email
 	user, err := s.userRepo.GetByEmail(ctx, users.NormalizeEmail(email))
 	if err != nil {
@@ -195,143 +208,165 @@ func (s *authService) Login(ctx context.Context, email, password string) (*AuthR
 		return nil, ErrInvalidCredentials
 	}
 
-	if err := s.userRepo.ResetLoginFailures(ctx, user.ID); err != nil {
-		return nil, err
-	}
-
-	// Check if email is verified
-	if !user.EmailVerified {
-		s.recordLogin(ctx, user, audit.ActionLoginFailure, "email_not_verified")
-		return nil, ErrEmailNotVerified
-	}
-
-	// Each login starts a session: a family of refresh tokens that rotate on use
-	tokenFamily := uuid.New()
-
-	// Generate access token
-	accessToken, err := crypto.GenerateToken(
-		user.ID,
-		tokenFamily,
-		user.Email,
-		crypto.TokenTypeAccess,
-		s.jwtSecret,
-		s.accessTokenTTL,
-	)
+	// The rest happens under the user's row lock, on the account as it is by then: turning on
+	// two-factor login or changing the password takes the same lock, so neither can slip in
+	// between a check here and the session that it leads to.
+	var response *AuthResponse
+	err = s.guarded(ctx, user, "", func(tx pgx.Tx, current *users.User) error {
+		if current.PasswordHash != user.PasswordHash {
+			return ErrInvalidCredentials
+		}
+		// The failure count is cleared only once every factor has been accepted. Clearing it after
+		// the password alone would let someone holding the password guess codes without a lockout.
+		mfa, err := mfaEnabled(ctx, tx, user.ID)
+		if err != nil {
+			return err
+		}
+		var recovery bool
+		if mfa {
+			if strings.TrimSpace(code) == "" {
+				return ErrMFARequired
+			}
+			if recovery, err = s.useCode(ctx, tx, user.ID, code); err != nil {
+				return err
+			}
+		}
+		if err := s.userRepo.WithTx(tx).ResetLoginFailures(ctx, user.ID); err != nil {
+			return err
+		}
+		if current.EmailVerified {
+			// Each login starts a session: a family of refresh tokens that rotate on use
+			if response, err = s.issueTokens(ctx, tx, current, uuid.New()); err != nil {
+				return err
+			}
+		}
+		if recovery {
+			return s.recordRecoveryUsed(ctx, tx, current)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	if response == nil {
+		s.recordLogin(ctx, user, audit.ActionLoginFailure, "email_not_verified")
+		return nil, ErrEmailNotVerified
+	}
+	s.recordLogin(ctx, user, audit.ActionLoginSuccess, "")
+	return response, nil
+}
 
-	// Generate refresh token (UUID)
-	refreshTokenPlaintext := uuid.New().String()
-
-	// Hash refresh token with SHA-256
-	tokenHash := s.hashToken(refreshTokenPlaintext)
-
-	// Store refresh token in database
-	refreshTokenEntity := &tokens.RefreshToken{
+// issueTokens stores the next refresh token of a session and returns it with an access token. tx
+// must hold the user's row lock (lockUser), and the caller must have checked every factor or be
+// continuing a session that did.
+func (s *authService) issueTokens(ctx context.Context, tx pgx.Tx, user *users.User, session uuid.UUID) (*AuthResponse, error) {
+	accessToken, err := crypto.GenerateToken(user.ID, session, user.Email, crypto.TokenTypeAccess, s.jwtSecret, s.accessTokenTTL)
+	if err != nil {
+		return nil, err
+	}
+	// A trigger refuses sessions for two-factor accounts without this. Versions that know nothing
+	// of two-factor login do not say it, so they cannot let anyone past it during a deploy or
+	// after a rollback.
+	if _, err := tx.Exec(ctx, `SELECT set_config('vault_console.two_factor', 'checked', true)`); err != nil {
+		return nil, err
+	}
+	refreshToken := uuid.New().String()
+	repo := s.refreshTokenRepo.WithTx(tx)
+	if err := repo.Create(ctx, &tokens.RefreshToken{
 		ID:          uuid.New(),
 		UserID:      user.ID,
-		TokenHash:   tokenHash,
-		TokenFamily: tokenFamily,
+		TokenHash:   s.hashToken(refreshToken),
+		TokenFamily: session,
 		ExpiresAt:   time.Now().Add(s.refreshTokenTTL),
 		CreatedAt:   time.Now(),
-	}
-
-	if err := s.refreshTokenRepo.Create(ctx, refreshTokenEntity); err != nil {
+	}); err != nil {
 		return nil, err
 	}
-	if err := s.touchSession(ctx, tokenFamily, user.ID); err != nil {
+	// Record the session's latest use with the request's address and user agent
+	ip, _ := ctx.Value(audit.ContextKeyIPAddress).(string)
+	userAgent, _ := ctx.Value(audit.ContextKeyUserAgent).(string)
+	if err := repo.TouchSession(ctx, session, user.ID, ip, userAgent); err != nil {
 		return nil, err
 	}
-
-	s.recordLogin(ctx, user, audit.ActionLoginSuccess, "")
-
 	return &AuthResponse{
 		AccessToken:  accessToken,
-		RefreshToken: refreshTokenPlaintext,
+		RefreshToken: refreshToken,
 		ExpiresIn:    int64(s.accessTokenTTL.Seconds()),
 	}, nil
 }
 
+// lockUser takes the user's row lock and returns the account as it is once the lock is held.
+// Everything that starts, continues or ends sessions takes it, so that ending a session cannot
+// miss the token that a refresh is about to store.
+func (s *authService) lockUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (*users.User, error) {
+	// NO KEY UPDATE leaves inserts that reference the user (sessions, audit events) unblocked
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return nil, fmt.Errorf("lock user: %w", err)
+	}
+	user, err := s.userRepo.WithTx(tx).GetByID(ctx, userID)
+	if errors.Is(err, users.ErrNotFound) {
+		return nil, ErrUserNotFound
+	}
+	return user, err
+}
+
+// withUser runs fn in a transaction that holds the user's row lock.
+func (s *authService) withUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx, user *users.User) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	user, err := s.lockUser(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx, user); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // Refresh validates a refresh token and issues new access and refresh tokens
 func (s *authService) Refresh(ctx context.Context, refreshToken string) (*AuthResponse, error) {
-	// Hash incoming token
-	tokenHash := s.hashToken(refreshToken)
-
-	// Get token from repository
-	storedToken, err := s.refreshTokenRepo.GetByTokenHash(ctx, tokenHash)
+	storedToken, err := s.refreshTokenRepo.GetByTokenHash(ctx, s.hashToken(refreshToken))
+	if errors.Is(err, tokens.ErrTokenNotFound) {
+		return nil, ErrInvalidToken
+	}
 	if err != nil {
-		if errors.Is(err, tokens.ErrTokenNotFound) {
-			return nil, ErrInvalidToken
-		}
 		return nil, err
 	}
-
-	// Check if token is revoked
 	if storedToken.RevokedAt != nil {
 		return nil, ErrTokenRevoked
 	}
-
-	// Check if token is expired
 	if time.Now().After(storedToken.ExpiresAt) {
 		return nil, ErrTokenExpired
 	}
 
-	// Get user
-	user, err := s.userRepo.GetByID(ctx, storedToken.UserID)
-	if err != nil {
-		if errors.Is(err, users.ErrNotFound) {
-			return nil, ErrUserNotFound
+	var response *AuthResponse
+	err = s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, user *users.User) error {
+		// Waiting for the lock takes time
+		if time.Now().After(storedToken.ExpiresAt) {
+			return ErrTokenExpired
 		}
-		return nil, err
+		// Of requests that share a token, only one gets to replace it
+		err := s.refreshTokenRepo.WithTx(tx).RevokeByID(ctx, storedToken.ID)
+		if errors.Is(err, tokens.ErrTokenNotFound) {
+			return ErrTokenRevoked
+		}
+		if err != nil {
+			return err
+		}
+		response, err = s.issueTokens(ctx, tx, user, storedToken.TokenFamily)
+		return err
+	})
+	if errors.Is(err, ErrUserNotFound) {
+		return nil, ErrInvalidToken
 	}
-
-	// Revoke old token
-	if err := s.refreshTokenRepo.RevokeByID(ctx, storedToken.ID); err != nil {
-		return nil, err
-	}
-
-	// Generate new access token
-	accessToken, err := crypto.GenerateToken(
-		user.ID,
-		storedToken.TokenFamily,
-		user.Email,
-		crypto.TokenTypeAccess,
-		s.jwtSecret,
-		s.accessTokenTTL,
-	)
 	if err != nil {
 		return nil, err
 	}
-
-	// Generate new refresh token (UUID)
-	newRefreshTokenPlaintext := uuid.New().String()
-
-	// Hash new refresh token
-	newTokenHash := s.hashToken(newRefreshTokenPlaintext)
-
-	// Create new refresh token with same token_family for rotation tracking
-	newRefreshTokenEntity := &tokens.RefreshToken{
-		ID:          uuid.New(),
-		UserID:      user.ID,
-		TokenHash:   newTokenHash,
-		TokenFamily: storedToken.TokenFamily, // Use same token family
-		ExpiresAt:   time.Now().Add(s.refreshTokenTTL),
-		CreatedAt:   time.Now(),
-	}
-
-	if err := s.refreshTokenRepo.Create(ctx, newRefreshTokenEntity); err != nil {
-		return nil, err
-	}
-	if err := s.touchSession(ctx, storedToken.TokenFamily, user.ID); err != nil {
-		return nil, err
-	}
-
-	return &AuthResponse{
-		AccessToken:  accessToken,
-		RefreshToken: newRefreshTokenPlaintext,
-		ExpiresIn:    int64(s.accessTokenTTL.Seconds()),
-	}, nil
+	return response, nil
 }
 
 // Logout revokes a refresh token
@@ -348,12 +383,10 @@ func (s *authService) Logout(ctx context.Context, refreshToken string) error {
 		return err
 	}
 
-	// Revoke token
-	if err := s.refreshTokenRepo.RevokeByID(ctx, storedToken.ID); err != nil {
-		return err
-	}
-
-	return nil
+	// The whole session ends, including a token another tab has just been given
+	return s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, _ *users.User) error {
+		return s.refreshTokenRepo.WithTx(tx).RevokeAllByTokenFamily(ctx, storedToken.TokenFamily)
+	})
 }
 
 // Me retrieves the current user profile by user ID
@@ -367,11 +400,17 @@ func (s *authService) Me(ctx context.Context, userID uuid.UUID) (*UserProfile, e
 		return nil, err
 	}
 
+	mfa, err := mfaEnabled(ctx, s.pool, user.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &UserProfile{
-		ID:        user.ID,
-		Email:     user.Email,
-		Name:      user.Name,
-		CreatedAt: user.CreatedAt,
+		ID:         user.ID,
+		Email:      user.Email,
+		Name:       user.Name,
+		CreatedAt:  user.CreatedAt,
+		MFAEnabled: mfa,
 	}, nil
 }
 
@@ -403,20 +442,16 @@ func (s *authService) recordLockout(ctx context.Context, user *users.User, attem
 	})
 }
 
-// hashToken hashes a token using SHA-256
-// touchSession records the session's latest use with the request's address and user agent.
-func (s *authService) touchSession(ctx context.Context, sessionID, userID uuid.UUID) error {
-	ip, _ := ctx.Value(audit.ContextKeyIPAddress).(string)
-	userAgent, _ := ctx.Value(audit.ContextKeyUserAgent).(string)
-	return s.refreshTokenRepo.TouchSession(ctx, sessionID, userID, ip, userAgent)
-}
-
 func (s *authService) Sessions(ctx context.Context, userID uuid.UUID) ([]tokens.Session, error) {
 	return s.refreshTokenRepo.ListActiveSessions(ctx, userID)
 }
 
 func (s *authService) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
-	revoked, err := s.refreshTokenRepo.RevokeSession(ctx, userID, sessionID)
+	var revoked bool
+	err := s.withUser(ctx, userID, func(tx pgx.Tx, _ *users.User) (err error) {
+		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeSession(ctx, userID, sessionID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -428,7 +463,11 @@ func (s *authService) RevokeSession(ctx context.Context, userID, sessionID uuid.
 }
 
 func (s *authService) RevokeOtherSessions(ctx context.Context, userID, currentSession uuid.UUID) (int64, error) {
-	revoked, err := s.refreshTokenRepo.RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
+	var revoked int64
+	err := s.withUser(ctx, userID, func(tx pgx.Tx, _ *users.User) (err error) {
+		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
@@ -452,6 +491,7 @@ func (s *authService) recordSessionsRevoked(ctx context.Context, userID uuid.UUI
 	})
 }
 
+// hashToken hashes a token using SHA-256
 func (s *authService) hashToken(token string) string {
 	hash := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(hash[:])
@@ -780,13 +820,18 @@ func (s *authService) ChangePassword(ctx context.Context, userID, currentSession
 		return err
 	}
 
-	// Update password in database
-	if err := s.userRepo.UpdatePassword(ctx, userID, newPasswordHash); err != nil {
+	var revoked int64
+	err = s.withUser(ctx, userID, func(tx pgx.Tx, current *users.User) (err error) {
+		if current.PasswordHash != user.PasswordHash {
+			return ErrInvalidCurrentPassword // changed or reset meanwhile
+		}
+		if err := s.userRepo.WithTx(tx).UpdatePassword(ctx, userID, newPasswordHash); err != nil {
+			return err
+		}
+		// Whoever knew the old password may hold a session; end all of them except the caller's
+		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
 		return err
-	}
-
-	// Whoever knew the old password may hold a session; end all of them except the caller's
-	revoked, err := s.refreshTokenRepo.RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
+	})
 	if err != nil {
 		return err
 	}

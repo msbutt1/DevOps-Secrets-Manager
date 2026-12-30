@@ -12,6 +12,7 @@ import { passwordProblem } from '@/lib/password';
 import { PasswordStrengthHint } from '@/components/PasswordStrengthHint';
 import { InviteMemberDialog } from '@/components/InviteMemberDialog';
 import { SessionsPanel } from '@/components/SessionsPanel';
+import { TwoFactorSettings } from '@/components/TwoFactorSettings';
 import type { UserOrganization } from '@/types/api';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
@@ -136,9 +137,14 @@ export const SettingsPage = () => {
                 </div>
                 <div className="flex justify-between items-center">
                   <span>Sign-in method:</span>
-                  <span className="text-muted-foreground">Email and password</span>
+                  <span className="text-muted-foreground">
+                    {user?.mfaEnabled ? 'Email, password and code' : 'Email and password'}
+                  </span>
                 </div>
               </div>
+
+              {/* An older API does not say, and has no two-factor endpoints */}
+              {user?.mfaEnabled !== undefined && <TwoFactorSettings enabled={user.mfaEnabled} />}
 
               <div className="mt-3 pt-2 border-t border-border">
                 <Button className="w-full" onClick={() => setShowPasswordDialog(true)}>

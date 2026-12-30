@@ -1,5 +1,5 @@
-# Stage 1: Build the Go application
-FROM golang:1.27.5-alpine AS builder
+# Stage 1: Build the Go application, cross-compiling on the builder's own platform
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git
@@ -18,8 +18,10 @@ COPY apps/api/ ./apps/api/
 # On Render, where nobody passes it, the deployed commit is used instead.
 ARG VERSION=
 ARG RENDER_GIT_COMMIT=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.version=${VERSION:-$RENDER_GIT_COMMIT}" -o server ./apps/api/cmd/server && \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o keys ./apps/api/cmd/keys
+# Set by BuildKit to the platform being built for
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w -X main.version=${VERSION:-$RENDER_GIT_COMMIT}" -o server ./apps/api/cmd/server && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o keys ./apps/api/cmd/keys
 
 # Stage 2: Create minimal runtime image
 FROM alpine:3.25.0

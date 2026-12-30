@@ -1,9 +1,10 @@
 import { ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { AlertTriangle, LogOut, Search } from 'lucide-react';
+import { LogOut, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/win95';
+import { DemoBanner } from '@/components/DemoBanner';
 import { OrganizationSwitcher } from '@/components/OrganizationSwitcher';
 import { RunDialog } from '@/components/RunDialog';
 import { Mark, Taskbar } from '@/components/Taskbar';
@@ -21,8 +22,6 @@ interface AppLayoutProps {
   status?: ReactNode[];
   children: ReactNode;
 }
-
-const demoBanner = import.meta.env.VITE_DEMO_BANNER;
 
 /**
  * The console as a desktop: a menu bar, one window for the page, and the taskbar. A page is never
@@ -106,16 +105,7 @@ export const AppLayout = ({
         </Button>
       </header>
 
-      {/* A demo deployment says so: see docs/operations.md */}
-      {demoBanner && (
-        <div
-          role="status"
-          className="win-border-raised border-t-0 bg-background px-2 py-1 text-win-small flex items-center justify-center gap-2"
-        >
-          <AlertTriangle size={12} className="text-warning shrink-0" strokeWidth={1.5} />
-          <span>{demoBanner}</span>
-        </div>
-      )}
+      <DemoBanner />
 
       <main
         id="content"

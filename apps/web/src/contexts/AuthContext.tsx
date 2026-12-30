@@ -1,11 +1,26 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import type { User, LoginRequest } from '@/types/api';
-import { authApi, onAuthChange, isAuthenticated as checkAuth, clearTokens } from '@/lib/api-client';
+import {
+  ApiRequestError,
+  SessionEndedError,
+  authApi,
+  onAuthChange,
+  isAuthenticated as checkAuth,
+  clearTokens,
+  isSessionOver,
+} from '@/lib/api-client';
+
+/** How long to wait before asking a server that did not answer again; the last one repeats. */
+const RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000];
+/** How long an unanswered request may keep the page on "Loading" before it says why. */
+const SLOW_AFTER = 8_000;
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /** While loading: the server could not say whether there is a session, and is being asked again */
+  isUnavailable: boolean;
   error: string | null;
   login: (credentials: LoginRequest) => Promise<void>;
   logout: () => Promise<void>;
@@ -32,6 +47,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(checkAuth());
   const [isLoading, setIsLoading] = useState(true);
+  const [isUnavailable, setIsUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Subscribe to auth changes
@@ -49,23 +65,43 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
   // On page load, restore the session from the refresh cookie and load the user
   useEffect(() => {
-    const loadUser = async () => {
-      if (!checkAuth() && !(await authApi.restoreSession())) {
-        setIsLoading(false);
-        return;
-      }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
 
+    // Only the page changes when the server is slow. The request goes on: cancelling a refresh that
+    // the server has already carried out would lose the new cookie, and with it the session.
+    const slow = setTimeout(() => setIsUnavailable(true), SLOW_AFTER);
+
+    const loadUser = async (attempt: number) => {
       try {
-        const userData = await authApi.me();
-        setUser(userData);
-      } catch {
-        clearTokens();
-      } finally {
-        setIsLoading(false);
+        if (checkAuth() || (await authApi.restoreSession())) {
+          setUser(await authApi.me());
+        }
+      } catch (err) {
+        const refused =
+          err instanceof SessionEndedError ||
+          (err instanceof ApiRequestError && isSessionOver(err.status, err.code));
+        if (refused) {
+          clearTokens();
+        } else {
+          if (stopped) return;
+          setIsUnavailable(true);
+          const delay = RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)];
+          timer = setTimeout(() => void loadUser(attempt + 1), delay);
+          return;
+        }
       }
+      clearTimeout(slow);
+      setIsUnavailable(false);
+      setIsLoading(false);
     };
 
-    loadUser();
+    void loadUser(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(slow);
+    };
   }, []);
 
   const login = useCallback(async (credentials: LoginRequest) => {
@@ -109,6 +145,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         user,
         isAuthenticated,
         isLoading,
+        isUnavailable,
         error,
         login,
         logout,

@@ -6,16 +6,54 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-30
+
+Two-factor login, an audit log that shows tampering, tested backups, ready-made release packages and
+a demo that needs no server.
+
 ### Added
 
+- **In-browser demo**: a public build serves the whole console under `/demo` on made-up data held
+  in the tab, with no login and no server, and the front page links to it
+- **The audit log is tamper-evident**: entries are numbered and chained with an HMAC whose key the
+  master key wraps, and `keys verify-audit` reports the first entry that was changed, removed,
+  inserted or cut off. Entries an older instance writes while this version is being deployed can
+  be reviewed and taken into the chain with `keys accept-audit-gap`; see
+  [docs/operations.md](docs/operations.md#checking-the-audit-log)
+- **Two-factor login** with an authenticator app (TOTP): turn it on under Settings with a QR code
+  drawn in the browser, keep ten single-use recovery codes, and enter a code at login in the web
+  app or `secrets login` (`--code` or `SECRETS_MFA_CODE`). Wrong codes count towards the account
+  lockout. `keys disable-mfa <email>` helps someone who lost their device and codes;
+  `keys rotate-kek` and `keys status` cover the encrypted secrets. Migration 000022
 - **Keys by environment** on a vault's page: one column per key, so a key that is missing from an
   environment shows as a gap, and choosing the gap starts adding it
 - The public front page opens with the break-in picker, shows a working health map with example
   data, and gives the setup as three steps to copy
+- `scripts/restore.sh` restores a backup in one transaction after checking its checksum, and
+  `keys verify-data` proves the master key still decrypts every value
+- `scripts/backup.sh` writes a SHA-256 checksum beside each dump, and both scripts take
+  `--compose`
+- Releases publish API and web images to GitHub Container Registry (amd64 and arm64, with SBOM
+  and provenance), run with `docker-compose.release.yml`; upgrade and rollback steps are in
+  [docs/operations.md](docs/operations.md)
+- An aarch64 Linux build of the CLI, and build provenance attestations for every CLI archive
+- A release stops when the tag and the versions in the web app, CLI and changelog disagree
+- Optional crash reports to Sentry (`APP_SENTRY_DSN`), which never include error texts, names,
+  emails or values, and a window that offers to reload when the web app crashes
 - A link to one break-in answer, such as `/?breakin=token`
 
 ### Changed
 
+- A busy or restarting server no longer sends people who are logged in to the login page; the page
+  says so and opens when the server answers. Restoring sessions is limited to 120 per minute per
+  address, up from 30, so that an office can share one
+- Login, registration and email verification errors are announced to screen readers
+- Compose publishes PostgreSQL on this machine only (`127.0.0.1:5433`), and
+  `docker-compose.release.yml` needs a `DATABASE_PASSWORD`
+- Logging in, refreshing and signing out take turns for one account, so a session cannot slip past
+  a password change, a sign-out or two-factor login being turned on
+- Of two requests that use the same refresh token, only one gets a new one
+- Changing a password is limited to 10 attempts per 15 minutes per person
 - Every console page is one window on a desktop, with its totals in a single strip
 - Revealing a value opens the seals it is stored under, and says which vault and environment it
   belongs to

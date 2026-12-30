@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 )
@@ -46,6 +47,7 @@ func (h contextHandler) WithGroup(name string) slog.Handler {
 type fields struct {
 	requestID string
 	userID    uuid.UUID
+	failed    atomic.Bool
 }
 
 type contextKey struct{}
@@ -68,6 +70,15 @@ func RequestID(ctx context.Context) string {
 		return f.requestID
 	}
 	return ""
+}
+
+// FirstError reports whether this is the first call for the request in the context. It is always
+// true outside a request.
+func FirstError(ctx context.Context) bool {
+	if f := fieldsFrom(ctx); f != nil {
+		return !f.failed.Swap(true)
+	}
+	return true
 }
 
 // UserID returns the authenticated user recorded for the request, or uuid.Nil.

@@ -9,7 +9,8 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      # For tools on this machine only
+      - "127.0.0.1:5433:5432"
     networks:
       - secrets-network
     healthcheck:
@@ -42,6 +43,7 @@ services:
       APP_TRUSTED_PROXIES: ${APP_TRUSTED_PROXIES:-}
       APP_CLIENT_IP_HEADER: ${APP_CLIENT_IP_HEADER:-}
       APP_EDGE_TOKEN: ${APP_EDGE_TOKEN:-}
+      APP_SENTRY_DSN: ${APP_SENTRY_DSN:-}
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}

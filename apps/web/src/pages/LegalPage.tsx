@@ -61,8 +61,7 @@ export const LegalPage = () => {
                 Secret values are encrypted, but the person who runs this service holds the master
                 key and can decrypt anything stored here. Names, descriptions and labels are not
                 encrypted at all. This is a personal project on free hosting, with no backup
-                guarantee and no multi-factor authentication. Do not store anything whose loss or
-                disclosure would genuinely hurt you.
+                guarantee. Do not store anything whose loss or disclosure would genuinely hurt you.
               </p>
             </div>
           </Panel>
@@ -79,7 +78,9 @@ export const LegalPage = () => {
             <ul className="list-disc pl-5 space-y-1">
               <li>
                 <strong>Your account:</strong> email address, the display name you choose, and a
-                bcrypt hash of your password. The password itself is never stored.
+                bcrypt hash of your password. The password itself is never stored. If you turn on
+                two-factor login, also its secret, encrypted with the master key, and hashes of your
+                recovery codes.
               </li>
               <li>
                 <strong>Secret values:</strong> encrypted with AES-256-GCM using a key unique to
@@ -121,6 +122,11 @@ export const LegalPage = () => {
               and password reset email, so it sees the recipient address. Each has its own terms and
               its own jurisdiction.
             </p>
+            <p>
+              When error reporting is turned on, <strong>Sentry</strong> receives a technical report
+              if something crashes: the kind of error, which screen or request it happened in, and
+              where in the program. It never contains secret values, names, email or IP addresses.
+            </p>
           </Section>
 
           <Section id="cookies" title="Cookies and tracking">
@@ -135,8 +141,8 @@ export const LegalPage = () => {
           <Section id="retention" title="Keeping and deleting your data">
             <p>
               Data is kept until you delete it. Deleting a secret removes its stored value and its
-              history. The audit record remains. Anyone with write access to the database can change
-              the audit log.
+              history. The audit record remains. Someone with write access to the database can still
+              change the audit log, but a check run by the operator shows that it was changed.
             </p>
             <p>
               <strong>There is no self-service account deletion yet.</strong> Email {CONTACT} and
@@ -147,7 +153,9 @@ export const LegalPage = () => {
 
           <Section id="limits" title="What this does not provide">
             <ul className="list-disc pl-5 space-y-1">
-              <li>No multi-factor authentication and no single sign-on.</li>
+              <li>
+                No single sign-on. Two-factor login is available, but it is up to you to turn it on.
+              </li>
               <li>No uptime guarantee. It runs on free hosting and may be slow, down or gone.</li>
               <li>
                 No guarantee your data survives. Keep your own copy of anything you cannot lose.

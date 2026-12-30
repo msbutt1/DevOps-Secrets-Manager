@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/app"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/config"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/email"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/errorreport"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/keys"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/logging"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
@@ -28,14 +30,28 @@ func main() {
 	// JSON logs on stdout, one object per line
 	logger := logging.New(os.Stdout, slog.LevelInfo)
 	slog.SetDefault(logger)
+	var reporter *errorreport.Reporter
 	fatal := func(msg string, args ...any) {
 		logger.Error(msg, args...)
+		reporter.Flush(3 * time.Second)
 		os.Exit(1)
 	}
 
 	// Load configuration
 	if err := config.Load(); err != nil {
 		fatal("Failed to load configuration", slog.Any("error", err))
+	}
+
+	// Error reporting is off unless the operator names a Sentry project
+	reporter, err := errorreport.New(viper.GetString("sentry_dsn"), config.Environment(), config.Version(version))
+	if err != nil {
+		fatal("Refusing to start with invalid error reporting settings", slog.Any("error", err))
+	}
+	if reporter != nil {
+		logger = slog.New(reporter.Handler(logger.Handler()))
+		slog.SetDefault(logger)
+		logger.Info("Error reporting is on")
+		defer reporter.Flush(3 * time.Second)
 	}
 
 	// Load and validate the master key(s)
@@ -68,6 +84,12 @@ func main() {
 
 	if err := keys.CheckKeyring(ctx, pool, keyring); err != nil {
 		fatal("Refusing to start: some vaults cannot be decrypted with the configured master keys", slog.Any("error", err))
+	}
+
+	// Seal the entries written before the audit log was chained. A log that has been interfered
+	// with is reported loudly but does not stop the server.
+	if err := audit.EnsureChain(ctx, pool, keyring); err != nil {
+		logger.Error("Audit log chain is not usable; new audit entries will not be recorded", slog.Any("error", err))
 	}
 
 	// Create email service

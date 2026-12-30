@@ -36,6 +36,10 @@ enum Commands {
         /// Password (optional, will prompt if not provided)
         #[arg(long)]
         password: Option<String>,
+
+        /// Two-factor or recovery code, if the account needs one [env: SECRETS_MFA_CODE]
+        #[arg(long)]
+        code: Option<String>,
     },
 
     /// Logout and clear stored credentials
@@ -310,10 +314,14 @@ async fn main() -> Result<()> {
     }
 
     match cli.command {
-        Commands::Login { email, password } => {
+        Commands::Login {
+            email,
+            password,
+            code,
+        } => {
             // An explicit --api-url is remembered for later commands
             let save_url = cli.api_url.is_some();
-            cli::login::execute(&client, email, password, save_url).await
+            cli::login::execute(&client, email, password, code, save_url).await
         }
         Commands::Logout => cli::logout::execute(&client).await,
         Commands::Vault { command } => match command {

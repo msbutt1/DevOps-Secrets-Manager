@@ -83,7 +83,7 @@ func New(pool *pgxpool.Pool, cfg Config) (http.Handler, error) {
 	vaultRepo := vaults.NewPostgresRepository(pool)
 	environmentRepo := environments.NewPostgresRepository(pool)
 	secretRepo := secrets.NewPostgresRepository(pool)
-	auditRepo := audit.NewPostgresRepository(pool)
+	auditRepo := audit.NewPostgresRepository(pool, cfg.Keyring)
 
 	// Create services
 	vaultService := vaults.NewVaultService(vaultRepo, cfg.Keyring)
@@ -103,6 +103,7 @@ func New(pool *pgxpool.Pool, cfg Config) (http.Handler, error) {
 		cfg.Logger,
 		auditService,
 		inviteService,
+		cfg.Keyring,
 	)
 	secretService := secrets.NewSecretService(secretRepo, environmentRepo, vaultRepo, auditService, cfg.Keyring)
 	policyService := policy.NewPolicyService(pool)

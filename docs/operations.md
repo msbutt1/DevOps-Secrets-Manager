@@ -5,16 +5,26 @@ Backups, monitoring and the demo setup. The deployment itself is in
 
 ## Backups
 
-`scripts/backup.sh` writes a compressed `pg_dump` and keeps the newest 14:
+`scripts/backup.sh` writes a compressed `pg_dump`, a SHA-256 checksum beside it
+(`<dump>.sha256`), and keeps the newest 14 of them:
 
 ```bash
 scripts/backup.sh                      # ~/.local/share/devops-secrets-manager/backups
 BACKUP_DIR=/srv/backups KEEP=30 scripts/backup.sh
 ```
 
-It reads the usual PostgreSQL variables (`PGHOST`, `PGPORT`, `PGUSER`, `DB_NAME`), writes the
-file with mode 600 and only replaces the previous file once the dump finishes, so an interrupted
-run cannot leave a half-written backup looking complete.
+It reads the usual PostgreSQL variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `DB_NAME`),
+writes the files with mode 600 and only gives a dump its final name once it finishes, so an
+interrupted run cannot leave a half-written backup looking complete. `pg_dump` must be at least
+as new as the server.
+
+With Docker Compose, add `--compose`. The dump is taken inside the `db` container, with that
+container's database and role, so the host needs no PostgreSQL tools. Run it from the directory
+with the Compose file, or set `COMPOSE_FILE`:
+
+```bash
+scripts/backup.sh --compose /srv/backups
+```
 
 Nightly with cron (03:15, log kept for the last run):
 
@@ -39,43 +49,230 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-With Docker Compose, dump from inside the database container:
+**Only secret values are encrypted in the dump.** The names and email addresses of people, the
+names of vaults, environments and secrets, their descriptions and labels, the audit log with IP
+addresses, and password hashes are readable by anyone who has the file. Encrypt it before it goes
+to storage you do not control, for example with `age` or an encrypted bucket.
 
-```bash
-docker compose exec -T db pg_dump --no-owner --clean --if-exists -U secrets_user secrets_db \
-  | gzip -9 > backup-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
-```
-
-**The dump holds ciphertext only.** Whoever holds both a dump and `MASTER_KEK` can read every
-secret, so keep them apart: the key in the platform's secret store, the dumps in storage that the
-API host cannot read. A backup without the key is useless to an attacker — and also useless to
-you, so write the key down somewhere safe (a password manager, a sealed envelope) before you
+Whoever holds both a dump and `MASTER_KEK` can read every secret as well, so keep them apart: the
+key in the platform's secret store, the dumps in storage that the API host cannot read. Without
+the key the values are lost to you too, so write the key down somewhere safe (a password manager, a sealed envelope) before you
 need it.
+
+The checksum catches a damaged or half-copied file, so copy both files to wherever you keep
+backups. It is not a signature: someone who can rewrite a dump can rewrite its checksum too.
 
 ### Restoring
 
-Tested on this project: dump, drop, restore, then read a secret back through the API.
+`scripts/restore.sh` checks the dump before touching anything (checksum, gzip, and that the dump
+finished), says which database it is about to write to, and loads it in one transaction that
+stops at the first error. Either the whole dump is applied or nothing changes.
+
+It connects as `PGUSER` (default `secrets_user`) to `DB_NAME` (default `secrets_db`). Use **the
+role the API connects with**: a dump restored by a superuser leaves every table owned by that
+superuser, and the API then fails with `permission denied for table schema_migrations`. The
+script refuses a superuser on a database that another role owns.
+
+Into a new, empty database:
 
 ```bash
 createdb -h localhost -p 5432 -U postgres -O secrets_user secrets_db_restored
-gunzip -c backup-20260916T031500Z.sql.gz | psql -h localhost -p 5432 -U secrets_user secrets_db_restored
+PGPORT=5432 DB_NAME=secrets_db_restored scripts/restore.sh backup.sql.gz
 ```
 
-Restore **as the role the API connects with** (`secrets_user` above), not as a superuser. A dump
-restored by `postgres` leaves every table owned by `postgres`, and the API then fails at startup
-with `permission denied for table schema_migrations`. If that has already happened:
+Over an existing database. The script refuses one that holds anything unless you pass `--force`,
+which drops the `public` schema, with everything in it, and loads the dump in the same
+transaction. Stop the API first:
 
-```sql
-REASSIGN OWNED BY postgres TO secrets_user;
+```bash
+docker compose stop api web
+scripts/restore.sh --compose --force /srv/backups/secrets_db-20260916T031500Z.sql.gz
+docker compose run --rm --no-deps api ./keys verify-data
+docker compose up -d
 ```
 
-Then point the API at the restored database (`APP_DATABASE_NAME=secrets_db_restored`), check
-`/health` reports the expected `migration_version`, and reveal one secret to prove the values
-decrypt with the master key you still hold. Restore the key first if it also needs restoring:
-without it the data is unreadable.
+For a dump made without a checksum, and only if you trust the file, write one first:
+`sha256sum backup.sql.gz > backup.sql.gz.sha256`.
+
+### Checking that the key still opens the data
+
+A backup is only useful with the master key that goes with it. `keys verify-data` unwraps every
+vault key, decrypts every current and earlier value and every two-factor secret, prints how many
+worked, and exits 1 if any did not. It never prints a value, and it only reads:
+
+```bash
+APP_DATABASE_NAME=secrets_db_restored go run ./apps/api/cmd/keys verify-data
+docker compose run --rm --no-deps api ./keys verify-data     # with Compose
+```
+
+It takes the same `MASTER_KEK`, `MASTER_KEK_VERSION`, `MASTER_KEK_PREVIOUS` and database settings
+as the API. Run it after every restore, then point the API at the restored database and check
+that `/health` reports the expected `migration_version`.
+
+Then run `keys verify-audit` the same way, with the head you last noted if you have one: see
+[Checking the audit log](#checking-the-audit-log).
 
 Test the restore on a schedule, not on the day you need it. A backup you have never restored is
-a hypothesis.
+a hypothesis. CI does it on every change (`scripts/test-backup-restore.sh`): seed, back up,
+restore into a fresh database, verify, compare row counts, and check that a wrong key and a
+damaged dump both fail.
+
+## Releases and upgrades
+
+A `v1.2.0` tag publishes, after CI has passed on that commit (each workflow runs it first):
+
+- `ghcr.io/msbutt1/devops-secrets-manager-api` and `-web`, for amd64 and arm64, tagged `1.2.0`,
+  `1.2` and `latest` (a prerelease such as `v1.2.0-rc.1` gets only `1.2.0-rc.1`), with an SBOM
+  and build provenance attached
+- the CLI archives with their checksums, on the GitHub release
+
+The web image reaches the API through its own `/api` proxy, to a host named `api` on port 8080,
+so it needs no rebuild for another domain. The public front page is a build-time option and is
+not in the published image; build from source for that.
+
+### Running the published images
+
+`docker-compose.release.yml` is `docker-compose.yml` with images in place of builds, on the same
+database volume. Check out the release you want, so the Compose file and the scripts match it,
+and put the version in `.env`:
+
+```bash
+git fetch --tags && git checkout v1.2.0
+# .env, beside the settings from .env.example:
+#   VAULT_CONSOLE_VERSION=1.2.0
+#   COMPOSE_FILE=docker-compose.release.yml
+docker compose pull
+docker compose up -d
+```
+
+`DATABASE_PASSWORD` has to be set. The database keeps the password it was created with, so if you
+have been running `docker-compose.yml` without one, that is `secrets_password`: put that in `.env`
+first, then change it in both places:
+
+```bash
+docker compose stop api web
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'   # then: \password
+# put the new password in .env as DATABASE_PASSWORD
+docker compose up -d
+```
+
+The version is always named, never `latest`, so a restart cannot upgrade you by surprise.
+
+### Upgrading
+
+1. Note the current state, and back up. Keep the dump until you are happy with the new version:
+
+   ```bash
+   curl -s http://localhost:8080/health        # note "version" and "migration_version"
+   scripts/backup.sh --compose /srv/backups
+   ```
+
+2. Read the [changelog](../CHANGELOG.md) for the versions you are crossing.
+3. Check out the new tag and set `VAULT_CONSOLE_VERSION` in `.env` to match.
+4. `docker compose pull && docker compose up -d`. The API applies any new migrations as it
+   starts.
+5. Check `/health`: `"status":"ok"`, the new `version` and `"migration_dirty":false`. Then sign
+   in and reveal one secret.
+
+### Going back
+
+Compare `migration_version` with the number you noted.
+
+- **Unchanged:** set `VAULT_CONSOLE_VERSION` back, check out the old tag, then
+  `docker compose pull && docker compose up -d`.
+- **Higher:** the old version cannot run on this database. It refuses to start with
+  `no migration found for version N`. Restore the backup from step 1, then start the old
+  version. **Everything written since that backup is lost**, including new and changed secrets.
+
+  ```bash
+  docker compose stop api web
+  scripts/restore.sh --compose --force /srv/backups/secrets_db-<time>.sql.gz
+  # set VAULT_CONSOLE_VERSION back in .env and check out the old tag
+  docker compose pull
+  docker compose run --rm --no-deps api ./keys verify-data
+  docker compose up -d
+  ```
+
+  `verify-data` exists from the first release with published images, so the old version has it.
+
+### Two-factor login and older versions
+
+A version from before two-factor login checks only the password. While one is still running, during
+an overlapping deploy or against a database restored for it, the database refuses to start or
+continue sessions for accounts that use two-factor login, so their owners get an error there
+instead of being let in with a password.
+
+## Error reports
+
+Off by default. To hear about crashes, create a project in [Sentry](https://sentry.io) (or a
+self-hosted copy) and set `APP_SENTRY_DSN` on the API to its DSN. Crashes in the web app go
+through the API, so browsers never contact Sentry and the content security policy stays closed.
+
+A report is built from a fixed list of fields, not cleaned up afterwards:
+
+- the log message, which is always a constant in the source, and where it was logged from
+- the types in the error chain, and the code of a PostgreSQL error, but not the error's text
+- the method, route pattern (`/vaults/{id}`, never the real path) and status
+- the request ID, to find the full entry in your own logs; only if it looks randomly generated,
+  because a caller can choose its own
+- the version and the environment name
+- for the web app: the error's type, the page with IDs replaced, and positions in the minified
+  scripts, which are named by the hash in their file name
+
+Never sent: secret values, key names, vault names, emails, user IDs, visitor addresses, headers,
+bodies or query strings. One process sends at most 30 reports a minute, and up to 10 more for web
+app crashes. Anyone can call the endpoint those use, so a stranger can send made-up reports of the
+same shape. Without a DSN, web app
+crashes still appear in the API's log as `web app error`.
+
+## Checking the audit log
+
+Run this on a schedule, with the same `DATABASE_URL` and master keys as the API. It only reads,
+and the API can keep running:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit     # in the Docker image: ./keys verify-audit
+```
+
+It exits 0 and prints the head, or exits 1 and names the first entry that fails and how:
+`changed`, `missing`, `inserted` or `truncated`. Sequence 0 means the entries from before the
+chain, or the chain's own record. Keep each `Head:` value outside the database, and check that
+the log still contains it:
+
+```bash
+go run ./apps/api/cmd/keys verify-audit --expect-head 1234:<hash>
+```
+
+[SECURITY.md](../SECURITY.md#tamper-evidence-in-the-audit-log) says what this cannot detect.
+
+### Entries written during a deploy
+
+A version from before the chain that writes an entry after the chain has begun leaves it without
+a number, and verification reports `BROKEN at seq 0: inserted`. Render and Fly start the new
+instance before they stop the old one, so **the first upgrade to a version with the chain can do
+this** if anyone uses the app during the switch. So can rolling back to an older version and
+upgrading again. Where you can, stop the old API before the new one starts.
+
+If it has happened, first list the entries. This changes nothing:
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap     # in the Docker image: ./keys accept-audit-gap
+```
+
+It prints each one's ID, time, action and resource type. Check them against what you expect from
+the deploy window: nothing proves who wrote them, and a row inserted by hand looks the same. If
+they are right, run it again with the code it printed, then verify. The code stands for exactly
+those rows: if one changes in between, nothing is accepted.
+
+```bash
+go run ./apps/api/cmd/keys accept-audit-gap --yes 3-<16 characters>
+go run ./apps/api/cmd/keys verify-audit
+```
+
+Accepting records an `audit.gap_accepted` entry with their count and digest and chains them after
+it. A head you noted earlier still verifies. The entry has no user and no organization, so the
+audit page does not show it to anyone; `verify-audit` lists every accepted gap. The command
+refuses, and changes nothing, if any other part of the log does not verify.
 
 ## Monitoring
 
@@ -112,9 +309,37 @@ Worth watching beyond uptime:
 - 5xx rate and `duration_ms` in the JSON access logs, keyed by `request_id`
 - Certificate expiry, and the `Dependency scan` workflow's weekly run
 
+## Two-factor lockouts
+
+Someone who has lost both their authenticator and their recovery codes cannot log in, and a
+password reset does not turn two-factor login off. Confirm out of band that the request really
+comes from that person, then run on the server:
+
+```bash
+docker compose exec api ./keys disable-mfa person@example.com   # Compose
+fly ssh console -C "/app/keys disable-mfa person@example.com"   # Fly
+go run ./apps/api/cmd/keys disable-mfa person@example.com       # from a checkout
+```
+
+It turns two-factor login off, signs the person out everywhere, ends any login lock, and records
+`user.mfa_disabled` with `"by": "operator"` in their audit log. They can then log in with their
+password (reset it if in doubt) and set two-factor login up again.
+
+## The in-browser demo
+
+A build with `VITE_PUBLIC_SITE=true` also serves the console under `/demo`, and the front page
+links to it. It needs no setup, no account and no server: every request is answered in the
+browser from made-up data, nothing is sent to the API, and reloading resets it. Two-factor login
+there takes any password and any six digits. Other builds leave the demo out. `npm run
+test:e2e:demo` in `apps/web` tests it without a running stack.
+
+The demo's fake API is `apps/web/src/demo/fake.ts`. A new API client function needs an answer
+there too; the tests fail until it has one.
+
 ## A demo deployment
 
-If you put a public demo online, treat it as a throwaway:
+The demo above is enough to show the console. If you want a public demo with a real API behind
+it, treat it as a throwaway:
 
 - Seed it with `make seed` locally, or against a real deployment with `--database-url`:
 

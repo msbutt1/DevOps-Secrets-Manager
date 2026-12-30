@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# The workflow name is the caller's when called, so a tag's deploy and release checks do not
+# cancel each other
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -72,6 +74,11 @@ jobs:
         run: make test-web
       - name: Build
         run: make build-web
+      - name: Test the public site and demo in a browser
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:e2e:demo
+        working-directory: apps/web
 
   cli:
     name: CLI (Rust)
@@ -91,12 +98,68 @@ jobs:
       - name: Build
         run: make build-cli
 
+  backup:
+    name: Backup and restore
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # pg_dump must be at least as new as the server, and the runner ships an older one
+      - name: Install the PostgreSQL 17 client
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Back up, restore, verify, and prove the failures fail
+        run: ./scripts/test-backup-restore.sh
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+      - name: The same scripts through Docker Compose
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait db
+          sql() { docker compose exec -T db psql -U secrets_user -d secrets_db -v ON_ERROR_STOP=1 -tAc "$1"; }
+          sql "CREATE TABLE kept (n int); INSERT INTO kept VALUES (1), (2)"
+          ./scripts/backup.sh --compose "$RUNNER_TEMP/backups"
+          sql "DELETE FROM kept"
+          if ./scripts/restore.sh --compose "$RUNNER_TEMP"/backups/*.sql.gz; then
+            echo "a non-empty database was overwritten without --force" >&2
+            exit 1
+          fi
+          ./scripts/restore.sh --compose --force "$RUNNER_TEMP"/backups/*.sql.gz
+          test "$(sql "SELECT count(*) FROM kept")" = 2
+
   docker:
     name: Docker images
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Release versions agree
+        run: ./scripts/check-versions.sh && ./scripts/test-check-versions.sh
       - name: Validate Compose file
         run: cp .env.example .env && docker compose config --quiet
+      - name: Release Compose file differs only in where the images come from
+        run: |
+          strip() { docker compose -f "$1" config --format json | jq -S 'del(.services[].build, .services[].image)'; }
+          export DATABASE_PASSWORD=example
+          diff <(strip docker-compose.yml) <(VAULT_CONSOLE_VERSION=0.0.0 strip docker-compose.release.yml)
       - name: Build images
         run: docker compose build

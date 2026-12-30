@@ -44,6 +44,9 @@ services:
       # is a public way around Cloudflare's rate limits and the header above.
       - key: APP_EDGE_TOKEN
         sync: false
+      # Optional. Empty turns error reporting off.
+      - key: APP_SENTRY_DSN
+        sync: false
       # Neon's connection string, pasted whole. It takes precedence over the APP_DATABASE_*
       # fields and already carries sslmode=require. Use the direct endpoint, not the -pooler
       # one: migrations take a session-level advisory lock, which transaction pooling breaks.
