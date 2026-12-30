@@ -16,6 +16,11 @@ All notable changes to this project are recorded here. The format follows
   `keys verify-data` proves the master key still decrypts every value
 - `scripts/backup.sh` writes a SHA-256 checksum beside each dump, and both scripts take
   `--compose`
+- Releases publish API and web images to GitHub Container Registry (amd64 and arm64, with SBOM
+  and provenance), run with `docker-compose.release.yml`; upgrade and rollback steps are in
+  [docs/operations.md](docs/operations.md)
+- An aarch64 Linux build of the CLI, and build provenance attestations for every CLI archive
+- A release stops when the tag and the versions in the web app, CLI and changelog disagree
 - A link to one break-in answer, such as `/?breakin=token`
 
 ### Changed

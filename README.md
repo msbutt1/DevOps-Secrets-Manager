@@ -133,7 +133,21 @@ The web app is served on http://localhost:3000 and the API on http://localhost:8
 `APP_ENV=development` and no SMTP settings, the verification link for a new account is printed
 in the API logs (`docker compose logs api`).
 
+Each release also publishes images, run with `docker-compose.release.yml`; see
+[Releases and upgrades](docs/operations.md#releases-and-upgrades).
+
 ### Installing the CLI
+
+Each [release](https://github.com/msbutt1/DevOps-Secrets-Manager/releases) has archives for
+Linux (x86_64 and aarch64), macOS and Windows, each with a `.sha256` file. To check a download:
+
+```bash
+sha256sum -c secrets-v1.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify secrets-v1.2.0-x86_64-unknown-linux-gnu.tar.gz --repo msbutt1/DevOps-Secrets-Manager
+```
+
+The second command proves the file was built by this repository's release workflow. Or build it
+from source:
 
 ```bash
 make cli                       # builds apps/cli/target/release/secrets

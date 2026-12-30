@@ -110,6 +110,73 @@ a hypothesis. CI does it on every change (`scripts/test-backup-restore.sh`): see
 restore into a fresh database, verify, compare row counts, and check that a wrong key and a
 damaged dump both fail.
 
+## Releases and upgrades
+
+A `v1.2.0` tag publishes, after CI has passed on that commit:
+
+- `ghcr.io/msbutt1/devops-secrets-manager-api` and `-web`, for amd64 and arm64, tagged `1.2.0`,
+  `1.2` and `latest` (a prerelease such as `v1.2.0-rc.1` gets only `1.2.0-rc.1`), with an SBOM
+  and build provenance attached
+- the CLI archives with their checksums, on the GitHub release
+
+The web image reaches the API through its own `/api` proxy, to a host named `api` on port 8080,
+so it needs no rebuild for another domain. The public front page is a build-time option and is
+not in the published image; build from source for that.
+
+### Running the published images
+
+`docker-compose.release.yml` is `docker-compose.yml` with images in place of builds, on the same
+database volume. Check out the release you want, so the Compose file and the scripts match it,
+and put the version in `.env`:
+
+```bash
+git fetch --tags && git checkout v1.2.0
+# .env, beside the settings from .env.example:
+#   VAULT_CONSOLE_VERSION=1.2.0
+#   COMPOSE_FILE=docker-compose.release.yml
+docker compose pull
+docker compose up -d
+```
+
+The version is always named, never `latest`, so a restart cannot upgrade you by surprise.
+
+### Upgrading
+
+1. Note the current state, and back up. Keep the dump until you are happy with the new version:
+
+   ```bash
+   curl -s http://localhost:8080/health        # note "version" and "migration_version"
+   scripts/backup.sh --compose /srv/backups
+   ```
+
+2. Read the [changelog](../CHANGELOG.md) for the versions you are crossing.
+3. Check out the new tag and set `VAULT_CONSOLE_VERSION` in `.env` to match.
+4. `docker compose pull && docker compose up -d`. The API applies any new migrations as it
+   starts.
+5. Check `/health`: `"status":"ok"`, the new `version` and `"migration_dirty":false`. Then sign
+   in and reveal one secret.
+
+### Going back
+
+Compare `migration_version` with the number you noted.
+
+- **Unchanged:** set `VAULT_CONSOLE_VERSION` back, check out the old tag, then
+  `docker compose pull && docker compose up -d`.
+- **Higher:** the old version cannot run on this database. It refuses to start with
+  `no migration found for version N`. Restore the backup from step 1, then start the old
+  version. **Everything written since that backup is lost**, including new and changed secrets.
+
+  ```bash
+  docker compose stop api web
+  scripts/restore.sh --compose --force /srv/backups/secrets_db-<time>.sql.gz
+  # set VAULT_CONSOLE_VERSION back in .env and check out the old tag
+  docker compose pull
+  docker compose run --rm --no-deps api ./keys verify-data
+  docker compose up -d
+  ```
+
+  `verify-data` exists from the first release with published images, so the old version has it.
+
 ## Monitoring
 
 The API serves `/health` without authentication:

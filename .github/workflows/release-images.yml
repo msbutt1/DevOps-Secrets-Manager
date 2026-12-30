@@ -1,0 +1,75 @@
+name: Release images
+
+# Publishes the API and web images to GitHub Container Registry when a version tag is pushed,
+# after the full CI run for that commit has passed.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Versions match the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-versions.sh "$GITHUB_REF_NAME"
+
+  checks:
+    needs: versions
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Publish ${{ matrix.app }} image
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - app: api
+            context: .
+            dockerfile: apps/api/Dockerfile
+            description: Vault Console API
+          - app: web
+            context: apps/web
+            dockerfile: apps/web/Dockerfile
+            description: Vault Console web app, proxying /api to the API
+    steps:
+      - uses: actions/checkout@v7
+      # The API's final stage runs a few commands as the target platform
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # X.Y.Z, X.Y and latest; a prerelease such as v1.2.0-rc.1 gets only its own version
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}-${{ matrix.app }}
+          flavor: latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=vault-console-${{ matrix.app }}
+            org.opencontainers.image.description=${{ matrix.description }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ github.ref_name }}
+          sbom: true
+          provenance: mode=max

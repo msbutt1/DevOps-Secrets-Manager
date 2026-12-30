@@ -147,7 +147,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Release versions agree
+        run: ./scripts/check-versions.sh && ./scripts/test-check-versions.sh
       - name: Validate Compose file
         run: cp .env.example .env && docker compose config --quiet
+      - name: Release Compose file differs only in where the images come from
+        run: |
+          strip() { docker compose -f "$1" config --format json | jq -S 'del(.services[].build, .services[].image)'; }
+          diff <(strip docker-compose.yml) <(VAULT_CONSOLE_VERSION=0.0.0 strip docker-compose.release.yml)
       - name: Build images
         run: docker compose build

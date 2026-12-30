@@ -1,7 +1,8 @@
 name: Release CLI
 
 # Builds the `secrets` CLI for Linux, macOS and Windows when a version tag is pushed and
-# attaches the archives, with SHA-256 checksums, to a GitHub Release for that tag.
+# attaches the archives, with SHA-256 checksums and build provenance attestations, to a GitHub
+# Release for that tag.
 on:
   push:
     tags:
@@ -11,8 +12,16 @@ permissions:
   contents: read
 
 jobs:
+  versions:
+    name: Versions match the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-versions.sh "$GITHUB_REF_NAME"
+
   build:
     name: Build ${{ matrix.target }}
+    needs: versions
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -20,6 +29,9 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
             archive: tar.gz
           - target: aarch64-apple-darwin
             os: macos-latest
@@ -80,11 +92,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # To sign and store the attestations
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
       - uses: softprops/action-gh-release@v3
         with:
           files: dist/*

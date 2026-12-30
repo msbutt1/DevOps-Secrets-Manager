@@ -52,6 +52,9 @@ docker compose up --build -d
 docker compose logs -f api        # watch the migrations run
 ```
 
+To run published images instead of building, and to upgrade, see
+[Releases and upgrades](operations.md#releases-and-upgrades).
+
 `docker compose.yml` builds both images, keeps PostgreSQL data in the `postgres_data` volume and
 waits for the database health check before starting the API. Put a TLS terminator (Caddy,
 nginx, or your platform's load balancer) in front of the web container on port 3000, and set

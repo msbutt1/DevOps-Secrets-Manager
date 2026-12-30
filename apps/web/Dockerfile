@@ -1,5 +1,6 @@
-# Stage 1: Build the React application
-FROM node:26.15.1-alpine AS builder
+# Stage 1: Build the React application. The output is the same for every platform, so it is
+# built once, on the builder's own.
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine AS builder
 
 # Set working directory
 WORKDIR /app
