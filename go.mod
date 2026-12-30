@@ -6,6 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/getkin/kin-openapi v0.154.0
+	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/httprate v0.16.1
 	github.com/golang-jwt/jwt/v5 v5.4.0

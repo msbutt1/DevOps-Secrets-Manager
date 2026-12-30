@@ -48,6 +48,9 @@ func NewRouter(authHandlers *AuthHandlers, vaultHandlers *VaultHandlers, environ
 	// Health check endpoint
 	r.Get("/health", statsHandlers.HandleHealth)
 
+	// Crashes in the web app
+	r.With(rl.limit("client-errors", 10, time.Minute, byIP)).Post("/client-errors", handleClientError(opts.Logger))
+
 	// Auth routes
 	r.Route("/auth", func(r chi.Router) {
 		r.With(rl.limit("register", 10, time.Hour, byIP)).Post("/register", authHandlers.HandleRegister)

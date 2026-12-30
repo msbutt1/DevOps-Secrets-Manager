@@ -58,6 +58,25 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
 
+  /client-errors:
+    post:
+      tags: [Health]
+      summary: Report a web app crash
+      description: Used by the web app when it crashes. Carries the error's type and minified stack positions only; anything else, such as an error message, is refused. The report goes to the API's log, and to Sentry when the operator has configured it. Limited to 10 requests per minute per address.
+      operationId: reportClientError
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientError' }
+      responses:
+        '204': { description: Recorded }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /auth/register:
     post:
       tags: [Authentication]
@@ -1619,6 +1638,26 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    ClientError:
+      type: object
+      required: [name, page, frames]
+      additionalProperties: false
+      properties:
+        name: { type: string, description: The error's type, example: TypeError }
+        page: { type: string, description: The page with IDs replaced, example: '/vaults/:id' }
+        frames:
+          type: array
+          maxItems: 30
+          description: The stack, innermost first
+          items:
+            type: object
+            required: [function, file, line, column]
+            additionalProperties: false
+            properties:
+              function: { type: string }
+              file: { type: string, example: /assets/index-Ab12.js }
+              line: { type: integer, minimum: 0 }
+              column: { type: integer, minimum: 0 }
     HealthMap:
       type: object
       required: [secrets, total]

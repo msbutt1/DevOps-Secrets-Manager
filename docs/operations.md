@@ -177,6 +177,26 @@ Compare `migration_version` with the number you noted.
 
   `verify-data` exists from the first release with published images, so the old version has it.
 
+## Error reports
+
+Off by default. To hear about crashes, create a project in [Sentry](https://sentry.io) (or a
+self-hosted copy) and set `APP_SENTRY_DSN` on the API to its DSN. Crashes in the web app go
+through the API, so browsers never contact Sentry and the content security policy stays closed.
+
+A report is built from a fixed list of fields, not cleaned up afterwards:
+
+- the log message, which is always a constant in the source, and where it was logged from
+- the types in the error chain, and the code of a PostgreSQL error, but not the error's text
+- the method, route pattern (`/vaults/{id}`, never the real path) and status
+- the request ID, to find the full entry in your own logs
+- the version and the environment name
+- for the web app: the error's type, the page with IDs replaced, and positions in the minified
+  script
+
+Never sent: secret values, key names, vault names, emails, user IDs, visitor addresses, headers,
+bodies or query strings. One process sends at most 30 reports a minute. Without a DSN, web app
+crashes still appear in the API's log as `web app error`.
+
 ## Monitoring
 
 The API serves `/health` without authentication:

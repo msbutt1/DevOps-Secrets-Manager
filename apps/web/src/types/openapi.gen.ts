@@ -24,6 +24,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/client-errors': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report a web app crash
+     * @description Used by the web app when it crashes. Carries the error's type and minified stack positions only; anything else, such as an error message, is refused. The report goes to the API's log, and to Sentry when the operator has configured it. Limited to 10 requests per minute per address.
+     */
+    post: operations['reportClientError'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/auth/register': {
     parameters: {
       query?: never;
@@ -1061,6 +1081,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    ClientError: {
+      /**
+       * @description The error's type
+       * @example TypeError
+       */
+      name: string;
+      /**
+       * @description The page with IDs replaced
+       * @example /vaults/:id
+       */
+      page: string;
+      /** @description The stack, innermost first */
+      frames: {
+        function: string;
+        /** @example /assets/index-Ab12.js */
+        file: string;
+        line: number;
+        column: number;
+      }[];
+    };
     HealthMap: {
       secrets: components['schemas']['HealthMapSecret'][];
       total: number;
@@ -1788,6 +1828,32 @@ export interface operations {
           'application/json': components['schemas']['Health'];
         };
       };
+    };
+  };
+  reportClientError: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ClientError'];
+      };
+    };
+    responses: {
+      /** @description Recorded */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components['responses']['BadRequest'];
+      413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
+      500: components['responses']['InternalError'];
     };
   };
   register: {
