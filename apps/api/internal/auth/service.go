@@ -73,6 +73,8 @@ type UserProfile struct {
 	Email     string
 	Name      string
 	CreatedAt time.Time
+	// MFAEnabled reports whether logging in also needs a two-factor code.
+	MFAEnabled bool
 }
 
 // RegisterRequest represents a user registration request
@@ -94,7 +96,13 @@ type RegisterResult struct {
 
 // AuthService defines the interface for authentication operations
 type AuthService interface {
-	Login(ctx context.Context, email, password string) (*AuthResponse, error)
+	// Login takes a two-factor code (authenticator or recovery) for accounts that need one; it is
+	// empty otherwise.
+	Login(ctx context.Context, email, password, code string) (*AuthResponse, error)
+	SetupMFA(ctx context.Context, userID uuid.UUID, password string) (*MFASetup, error)
+	EnableMFA(ctx context.Context, userID, currentSession uuid.UUID, code string) ([]string, error)
+	DisableMFA(ctx context.Context, userID uuid.UUID, password, code string) error
+	ReplaceRecoveryCodes(ctx context.Context, userID uuid.UUID, password, code string) ([]string, error)
 	Refresh(ctx context.Context, refreshToken string) (*AuthResponse, error)
 	Logout(ctx context.Context, refreshToken string) error
 	Me(ctx context.Context, userID uuid.UUID) (*UserProfile, error)
@@ -132,6 +140,8 @@ type authService struct {
 	logger                *slog.Logger
 	auditService          audit.AuditService
 	invites               organizations.InviteService
+	// keyring seals the two-factor secrets.
+	keyring *crypto.Keyring
 }
 
 // NewAuthService creates a new authentication service
@@ -147,6 +157,7 @@ func NewAuthService(
 	logger *slog.Logger,
 	auditService audit.AuditService,
 	invites organizations.InviteService,
+	keyring *crypto.Keyring,
 ) AuthService {
 	return &authService{
 		userRepo:              userRepo,
@@ -161,11 +172,12 @@ func NewAuthService(
 		logger:                logger,
 		auditService:          auditService,
 		invites:               invites,
+		keyring:               keyring,
 	}
 }
 
 // Login authenticates a user and returns access and refresh tokens
-func (s *authService) Login(ctx context.Context, email, password string) (*AuthResponse, error) {
+func (s *authService) Login(ctx context.Context, email, password, code string) (*AuthResponse, error) {
 	// Get user by email
 	user, err := s.userRepo.GetByEmail(ctx, users.NormalizeEmail(email))
 	if err != nil {
@@ -195,8 +207,34 @@ func (s *authService) Login(ctx context.Context, email, password string) (*AuthR
 		return nil, ErrInvalidCredentials
 	}
 
-	if err := s.userRepo.ResetLoginFailures(ctx, user.ID); err != nil {
+	// The failure count is cleared only once every factor has been accepted. Clearing it after
+	// the password alone would let someone holding the password guess codes without a lockout.
+	mfa, err := s.mfaEnabled(ctx, user.ID)
+	if err != nil {
 		return nil, err
+	}
+	if !mfa {
+		if err := s.userRepo.ResetLoginFailures(ctx, user.ID); err != nil {
+			return nil, err
+		}
+	} else {
+		if strings.TrimSpace(code) == "" {
+			return nil, ErrMFARequired
+		}
+		var recovery bool
+		err := s.guarded(ctx, user, "", func(tx pgx.Tx) error {
+			var err error
+			if recovery, err = s.useCode(ctx, tx, user.ID, code); err != nil {
+				return err
+			}
+			return s.userRepo.WithTx(tx).ResetLoginFailures(ctx, user.ID)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if recovery {
+			s.recordRecoveryUsed(ctx, user)
+		}
 	}
 
 	// Check if email is verified
@@ -367,11 +405,17 @@ func (s *authService) Me(ctx context.Context, userID uuid.UUID) (*UserProfile, e
 		return nil, err
 	}
 
+	mfa, err := s.mfaEnabled(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	return &UserProfile{
-		ID:        user.ID,
-		Email:     user.Email,
-		Name:      user.Name,
-		CreatedAt: user.CreatedAt,
+		ID:         user.ID,
+		Email:      user.Email,
+		Name:       user.Name,
+		CreatedAt:  user.CreatedAt,
+		MFAEnabled: mfa,
 	}, nil
 }
 

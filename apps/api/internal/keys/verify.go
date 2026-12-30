@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/auth"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 )
 
@@ -20,12 +21,17 @@ type Verification struct {
 	VaultsFailed int
 	Values       int
 	ValuesFailed int
-	// Failures names the first few failures by vault and secret ID, never by content.
+	// MFASecrets are the two-factor secrets, sealed with the master key itself.
+	MFASecrets       int
+	MFASecretsFailed int
+	// Failures names the first few failures by ID, never by content.
 	Failures []string
 }
 
 // OK reports whether everything decrypted.
-func (v Verification) OK() bool { return v.VaultsFailed == 0 && v.ValuesFailed == 0 }
+func (v Verification) OK() bool {
+	return v.VaultsFailed == 0 && v.ValuesFailed == 0 && v.MFASecretsFailed == 0
+}
 
 func (v *Verification) fail(format string, args ...any) {
 	if len(v.Failures) < maxReported {
@@ -108,6 +114,25 @@ func VerifyData(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring
 		if err != nil {
 			return result, fmt.Errorf("read values of vault %s: %w", v.id, err)
 		}
+	}
+
+	secrets, err := tx.Query(ctx, `SELECT user_id, encrypted_secret, kek_version FROM user_mfa ORDER BY user_id`)
+	if err != nil {
+		return result, fmt.Errorf("list two-factor secrets: %w", err)
+	}
+	var userID uuid.UUID
+	var sealed []byte
+	var kekVersion int
+	_, err = pgx.ForEachRow(secrets, []any{&userID, &sealed, &kekVersion}, func() error {
+		result.MFASecrets++
+		if _, err := keyring.Open(sealed, kekVersion, auth.MFASecretContext(userID)); err != nil {
+			result.MFASecretsFailed++
+			result.fail("user %s: two-factor secret (master key version %d) does not decrypt", userID, kekVersion)
+		}
+		return nil
+	})
+	if err != nil {
+		return result, fmt.Errorf("read two-factor secrets: %w", err)
 	}
 	return result, nil
 }

@@ -8,6 +8,9 @@
 //	keys accept-audit-gap [--yes N]
 //	                 list the entries an overlapping deploy wrote without a number, and with
 //	                 --yes N (the number listed) take them into the chain
+//	keys disable-mfa <email>
+//	                 turn two-factor login off for someone who lost their authenticator and
+//	                 recovery codes; it also signs them out and ends any login lock
 //
 // To rotate the master key: move the old key to MASTER_KEK_PREVIOUS as "1:<old hex key>",
 // set MASTER_KEK to a new key and MASTER_KEK_VERSION to 2, restart the API, run
@@ -18,13 +21,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/auth"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/config"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/keys"
@@ -39,7 +46,7 @@ func main() {
 }
 
 func run(args []string) error {
-	const usage = "usage: keys status | rotate-kek | verify-data | verify-audit [--expect-head SEQ:HASH] | accept-audit-gap [--yes N]"
+	const usage = "usage: keys status | rotate-kek | verify-data | verify-audit [--expect-head SEQ:HASH] | accept-audit-gap [--yes N] | disable-mfa <email>"
 	var expect *audit.Head
 	var confirm int
 	switch {
@@ -57,6 +64,7 @@ func run(args []string) error {
 			return errors.New(usage)
 		}
 		confirm = n
+	case len(args) == 2 && args[0] == "disable-mfa":
 	default:
 		return errors.New(usage)
 	}
@@ -76,6 +84,9 @@ func run(args []string) error {
 	}
 	defer pool.Close()
 
+	if args[0] == "disable-mfa" {
+		return disableMFA(ctx, pool, keyring, args[1])
+	}
 	if args[0] == "verify-data" {
 		return verifyData(ctx, pool, keyring)
 	}
@@ -89,6 +100,7 @@ func run(args []string) error {
 	if args[0] == "rotate-kek" {
 		result, err := keys.RotateKEK(ctx, pool, keyring)
 		fmt.Printf("Re-wrapped %d vault data key(s) with master key version %d\n", result.Rewrapped, result.Current)
+		fmt.Printf("Re-encrypted %d two-factor secret(s)\n", result.MFASecrets)
 		if err != nil {
 			return err
 		}
@@ -121,6 +133,20 @@ func run(args []string) error {
 		}
 		fmt.Printf("  version %d: %d vault(s)%s\n", v, counts[v], note)
 	}
+	mfaCounts, err := keys.MFAVersionCounts(ctx, pool)
+	if err != nil {
+		return err
+	}
+	for _, v := range slices.Sorted(maps.Keys(mfaCounts)) {
+		note := ""
+		switch {
+		case !keyring.Has(v):
+			note = "  NOT CONFIGURED: these people cannot log in"
+		case v != keyring.CurrentVersion():
+			note = "  run: keys rotate-kek"
+		}
+		fmt.Printf("  version %d: %d two-factor secret(s)%s\n", v, mfaCounts[v], note)
+	}
 
 	auditVersion, chained, err := audit.KeyVersion(ctx, pool)
 	if err != nil {
@@ -139,7 +165,7 @@ func run(args []string) error {
 
 	var retirable []int
 	for _, v := range keyring.Versions() {
-		if v != keyring.CurrentVersion() && counts[v] == 0 && (!chained || v != auditVersion) {
+		if v != keyring.CurrentVersion() && counts[v] == 0 && mfaCounts[v] == 0 && (!chained || v != auditVersion) {
 			retirable = append(retirable, v)
 		}
 	}
@@ -157,11 +183,13 @@ func verifyData(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring
 	}
 	fmt.Printf("Vault data keys: %d of %d unwrapped\n", result.Vaults-result.VaultsFailed, result.Vaults)
 	fmt.Printf("Secret values, current and earlier: %d of %d decrypted\n", result.Values-result.ValuesFailed, result.Values)
+	fmt.Printf("Two-factor secrets: %d of %d decrypted\n", result.MFASecrets-result.MFASecretsFailed, result.MFASecrets)
 	for _, failure := range result.Failures {
 		fmt.Printf("  %s\n", failure)
 	}
 	if !result.OK() {
-		return fmt.Errorf("%d vault key(s) and %d value(s) cannot be decrypted with the configured master key", result.VaultsFailed, result.ValuesFailed)
+		return fmt.Errorf("%d vault key(s), %d value(s) and %d two-factor secret(s) cannot be decrypted with the configured master key",
+			result.VaultsFailed, result.ValuesFailed, result.MFASecretsFailed)
 	}
 	return nil
 }
@@ -212,5 +240,21 @@ func acceptAuditGap(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Key
 	default:
 		fmt.Printf("Accepted %d entries. Run: keys verify-audit\n", len(entries))
 	}
+	return nil
+}
+
+func disableMFA(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, email string) error {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	auditService := audit.NewAuditService(audit.NewPostgresRepository(pool, keyring), logger)
+	err := auth.DisableMFAByOperator(ctx, pool, auditService, email)
+	switch {
+	case errors.Is(err, auth.ErrUserNotFound):
+		return fmt.Errorf("no account with the email %s", email)
+	case errors.Is(err, auth.ErrMFANotEnabled):
+		return fmt.Errorf("two-factor login is not set up for %s", email)
+	case err != nil:
+		return err
+	}
+	fmt.Printf("Two-factor login is off for %s. Their sessions were signed out.\n", email)
 	return nil
 }

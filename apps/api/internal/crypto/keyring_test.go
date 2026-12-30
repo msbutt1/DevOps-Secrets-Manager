@@ -120,3 +120,33 @@ func TestLoadKeyringFromEnv(t *testing.T) {
 		t.Fatal("previous key with the current version accepted")
 	}
 }
+
+func TestSealAndOpen(t *testing.T) {
+	oldKey, _ := GenerateDEK()
+	newKey, _ := GenerateDEK()
+	ring, err := NewKeyring(2, newKey, map[int][]byte{1: oldKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("twenty byte secret!!")
+
+	sealed, version, err := SingleKeyring(oldKey).Seal(secret, []byte("row-1"))
+	if err != nil || version != 1 {
+		t.Fatalf("Seal: %d %v", version, err)
+	}
+	if got, err := ring.Open(sealed, version, []byte("row-1")); err != nil || !bytes.Equal(got, secret) {
+		t.Fatalf("Open with a previous key: %q %v", got, err)
+	}
+	if _, err := ring.Open(sealed, version, []byte("row-2")); err == nil {
+		t.Fatal("opened under another row's context")
+	}
+	if _, err := ring.Open(sealed, 2, []byte("row-1")); err == nil {
+		t.Fatal("opened with the wrong key")
+	}
+	if _, err := ring.Open(sealed, 3, []byte("row-1")); !errors.Is(err, ErrUnknownKEKVersion) {
+		t.Fatalf("unknown version: %v", err)
+	}
+	if _, err := ring.Open(sealed[:5], version, []byte("row-1")); err == nil {
+		t.Fatal("opened a truncated value")
+	}
+}

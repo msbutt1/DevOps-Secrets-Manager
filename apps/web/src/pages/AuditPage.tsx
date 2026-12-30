@@ -59,6 +59,9 @@ const actionColors: Record<string, string> = {
   'env.created': 'text-success',
   'login.success': 'text-info',
   'audit.gap_accepted': 'text-warning',
+  'user.mfa_disabled': 'text-warning',
+  'user.mfa_recovery_used': 'text-warning',
+  'user.mfa_enabled': 'text-success',
 };
 
 const actionIcons: Record<string, string> = {
@@ -94,6 +97,10 @@ const actionIcons: Record<string, string> = {
   'org.member_removed': 'REMOVE',
   'login.locked': 'LOCKED',
   'audit.gap_accepted': 'ACCEPT',
+  'user.mfa_enabled': '2FA ON',
+  'user.mfa_disabled': '2FA OFF',
+  'user.mfa_recovery_used': 'RECOVERY',
+  'user.mfa_recovery_codes_replaced': 'RECOVERY',
 };
 
 const AuditIcon = NAV_ITEMS.find((item) => item.path === '/audit')!.icon;

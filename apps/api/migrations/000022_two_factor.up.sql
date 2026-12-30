@@ -1,0 +1,19 @@
+-- Two-factor login (TOTP). A row without enabled_at is a setup that has not been confirmed yet.
+CREATE TABLE user_mfa (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    -- The shared secret, sealed with the master key of version kek_version.
+    encrypted_secret BYTEA NOT NULL,
+    kek_version INTEGER NOT NULL,
+    enabled_at TIMESTAMPTZ,
+    -- The time step of the last accepted code; only a later one is accepted, so codes work once.
+    last_used_step BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Single-use recovery codes. Only a SHA-256 hash of each is stored.
+CREATE TABLE mfa_recovery_codes (
+    user_id UUID NOT NULL REFERENCES user_mfa(user_id) ON DELETE CASCADE,
+    code_hash VARCHAR(64) NOT NULL,
+    used_at TIMESTAMPTZ,
+    PRIMARY KEY (user_id, code_hash)
+);

@@ -93,8 +93,8 @@ For a dump made without a checksum, and only if you trust the file, write one fi
 ### Checking that the key still opens the data
 
 A backup is only useful with the master key that goes with it. `keys verify-data` unwraps every
-vault key and decrypts every current and earlier value, prints how many worked, and exits 1 if
-any did not. It never prints a value, and it only reads:
+vault key, decrypts every current and earlier value and every two-factor secret, prints how many
+worked, and exits 1 if any did not. It never prints a value, and it only reads:
 
 ```bash
 APP_DATABASE_NAME=secrets_db_restored go run ./apps/api/cmd/keys verify-data
@@ -283,6 +283,22 @@ Worth watching beyond uptime:
 - `secret.revealed` and `env.exported` volume: a person or token reading far more than usual
 - 5xx rate and `duration_ms` in the JSON access logs, keyed by `request_id`
 - Certificate expiry, and the `Dependency scan` workflow's weekly run
+
+## Two-factor lockouts
+
+Someone who has lost both their authenticator and their recovery codes cannot log in, and a
+password reset does not turn two-factor login off. Confirm out of band that the request really
+comes from that person, then run on the server:
+
+```bash
+docker compose exec api ./keys disable-mfa person@example.com   # Compose
+fly ssh console -C "/app/keys disable-mfa person@example.com"   # Fly
+go run ./apps/api/cmd/keys disable-mfa person@example.com       # from a checkout
+```
+
+It turns two-factor login off, signs the person out everywhere, ends any login lock, and records
+`user.mfa_disabled` with `"by": "operator"` in their audit log. They can then log in with their
+password (reset it if in doubt) and set two-factor login up again.
 
 ## A demo deployment
 

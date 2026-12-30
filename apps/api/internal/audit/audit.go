@@ -46,6 +46,11 @@ const (
 	// ActionAuditGapAccepted records an operator taking unnumbered entries into the chain
 	// (keys accept-audit-gap). It has no actor.
 	ActionAuditGapAccepted = "audit.gap_accepted"
+
+	ActionMFAEnabled               = "user.mfa_enabled"
+	ActionMFADisabled              = "user.mfa_disabled"
+	ActionMFARecoveryUsed          = "user.mfa_recovery_used"
+	ActionMFARecoveryCodesReplaced = "user.mfa_recovery_codes_replaced"
 )
 
 // Actions lists every action the API records.
@@ -82,6 +87,10 @@ var Actions = []string{
 	ActionSecretRestored,
 	ActionEnvImported,
 	ActionAuditGapAccepted,
+	ActionMFAEnabled,
+	ActionMFADisabled,
+	ActionMFARecoveryUsed,
+	ActionMFARecoveryCodesReplaced,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID
