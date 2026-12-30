@@ -30,6 +30,8 @@ APP_DATABASE_NAME=${DB_NAME:-secrets_db}
 APP_DATABASE_SSLMODE=disable
 APP_DATABASE_MIGRATIONS_PATH=./migrations
 APP_SERVER_PORT=8080
+# Only this machine; remove it to reach the API from another one
+APP_SERVER_HOST=127.0.0.1
 # development logs emailed links (verification, invites, resets) when SMTP is not configured
 APP_ENV=development
 APP_PUBLIC_URL=http://localhost:5173

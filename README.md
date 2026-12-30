@@ -373,6 +373,7 @@ and environment variables. Nested settings use the `APP_` prefix (`database.host
 | `APP_DATABASE_MIGRATIONS_PATH` | `migrations` | Directory of SQL migrations, relative to the working directory |
 | `DATABASE_URL` | | Full connection string; overrides the `APP_DATABASE_*` settings |
 | `APP_SERVER_PORT` | `8080` | HTTP port |
+| `APP_SERVER_HOST` | all interfaces | Address to listen on, such as `127.0.0.1` behind a proxy on the same machine |
 | `APP_JWT_ACCESS_TOKEN_TTL` | `15m` | Access token lifetime |
 | `APP_JWT_REFRESH_TOKEN_TTL` | `168h` | Refresh token lifetime |
 | `APP_ENV` | `production` | `development` enables local-only fallbacks (see below) and drops the `Secure` flag from the refresh cookie so it works over plain HTTP |
