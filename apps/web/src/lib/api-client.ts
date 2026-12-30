@@ -181,9 +181,7 @@ const postRefresh = () =>
  * in front of the API, and says nothing about the session.
  */
 export const isSessionOver = (status: number, code?: string) =>
-  (status === 401 &&
-    ['invalid_token', 'token_expired', 'token_revoked', 'unauthorized'].includes(code ?? '')) ||
-  (status === 404 && code === 'user_not_found');
+  status === 401 && ['invalid_token', 'token_expired', 'token_revoked'].includes(code ?? '');
 
 /** The refresh cookie is missing, expired or revoked. */
 export class SessionEndedError extends Error {
