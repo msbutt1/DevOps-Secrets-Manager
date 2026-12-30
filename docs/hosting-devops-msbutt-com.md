@@ -246,3 +246,18 @@ Nothing, by design: Render's free plan throttles rather than bills, Neon's free 
 expire, and Resend's free allowance covers an instance of this size. All three can change their
 terms, so check before you rely on it. Nothing in this repository spends money on its own, and
 no card needs to be on file for any of it.
+
+## Releasing a new version
+
+Take a backup first ([Upgrading](operations.md#upgrading)); on Neon, a branch of the database is
+enough. Then either press **Manual Deploy → Deploy latest commit** in Render, or let a `v*` tag do
+it. The [deploy workflow](../.github/workflows/deploy.yml) skips the deployment until these are set
+in the GitHub repository, under Settings → Secrets and variables → Actions:
+
+| Kind | Name | Value |
+|---|---|---|
+| Secret | `RENDER_DEPLOY_HOOK` | the service's deploy hook, from its settings in Render |
+| Secret | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | a token that may edit Pages, and the account |
+| Variable | `API_HOST` | `msbutt-secrets-api.onrender.com` |
+| Variable | `PUBLIC_URL` | `devops.msbutt.com` |
+| Variable | `PAGES_PROJECT` | the name of the Pages project |

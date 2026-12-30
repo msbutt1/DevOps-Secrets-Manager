@@ -32,6 +32,8 @@ jobs:
   api:
     name: API (Render)
     needs: checks
+    # Skipped, with the jobs after it, where no deployment is set up
+    if: vars.API_HOST != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
