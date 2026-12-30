@@ -235,16 +235,21 @@ func TestTamperingIsDetected(t *testing.T) {
 	}
 
 	// An altered head is not extended, which would sign over what was done
-	exec(t, pool, `UPDATE audit_chain SET head_seq = head_seq - 1`)
-	if err := appendEntry(repo, user.ID); err == nil {
-		t.Fatal("appended on top of an altered head")
+	for _, set := range []string{`head_seq = head_seq - 1`, `head_hash = sha256('x')`, `head_mac = sha256('x')`} {
+		exec(t, pool, `UPDATE audit_chain SET `+set)
+		if err := appendEntry(repo, user.ID); err == nil {
+			t.Fatalf("appended on top of an altered head: %s", set)
+		}
+		restore()
 	}
-	restore()
 
 	// Without the chain record the existing entries are not sealed afresh
 	exec(t, pool, `DELETE FROM audit_chain`)
 	if err := appendEntry(repo, user.ID); err == nil {
 		t.Fatal("started a second chain over chained entries")
+	}
+	if err := audit.EnsureChain(context.Background(), pool, keyring); err == nil {
+		t.Fatal("starting the server sealed chained entries afresh")
 	}
 	restore()
 
@@ -428,4 +433,31 @@ func TestParseHead(t *testing.T) {
 			t.Errorf("ParseHead(%q) accepted", bad)
 		}
 	}
+}
+
+// TestEntriesFromAnotherCopyAreDetected covers entries that are genuine, but were written by a
+// restored copy of the same database: each one matches its own hash.
+func TestEntriesFromAnotherCopyAreDetected(t *testing.T) {
+	pool := testutil.NewDatabase(t)
+	repo := audit.NewPostgresRepository(pool, keyring)
+	user := newUser(t, pool)
+	appendN(t, repo, user, 1)
+	restore := snapshot(t, pool)
+	appendN(t, repo, user, 2)
+	exec(t, pool, `CREATE TABLE other_copy AS TABLE audit_logs`)
+	noted := verify(t, pool, keyring, nil).Head
+	restore()
+	appendN(t, repo, user, 2)
+	wantOK(t, verify(t, pool, keyring, nil), 3)
+	// Consistent in itself, but not the history whose head was noted
+	wantBreak(t, verify(t, pool, keyring, &noted), 3, audit.BreakChanged)
+
+	swap := func(seq int64) {
+		exec(t, pool, `DELETE FROM audit_logs WHERE seq = $1`, seq)
+		exec(t, pool, `INSERT INTO audit_logs SELECT * FROM other_copy WHERE seq = $1`, seq)
+	}
+	swap(2)
+	wantBreak(t, verify(t, pool, keyring, nil), 3, audit.BreakChanged)
+	swap(3) // now the whole history is the other copy's, and only the head record disagrees
+	wantBreak(t, verify(t, pool, keyring, nil), 3, audit.BreakChanged)
 }

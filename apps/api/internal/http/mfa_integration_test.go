@@ -283,6 +283,22 @@ func TestTwoFactorLogin(t *testing.T) {
 	}
 }
 
+// TestTwoFactorBelongsToOnePerson covers someone with an account of their own, or with write access
+// to the database, who also holds another person's password.
+func TestTwoFactorBelongsToOnePerson(t *testing.T) {
+	api := apitest.New(t)
+	victim, attacker := enrol(t, api, "Vic Victim"), enrol(t, api, "Mal Mallory")
+
+	victim.mustLogin(t, http.StatusUnauthorized, "invalid_mfa_code", attacker.code(t))
+	victim.mustLogin(t, http.StatusUnauthorized, "invalid_mfa_code", attacker.codes[0])
+	attacker.mustLogin(t, http.StatusOK, "", attacker.codes[0])
+
+	// A sealed secret copied to another account does not open there
+	victim.exec(t, `UPDATE user_mfa SET encrypted_secret = a.encrypted_secret, kek_version = a.kek_version, last_used_step = 0
+		FROM user_mfa a WHERE a.user_id = $2 AND user_mfa.user_id = $1`, victim.ID, attacker.ID)
+	victim.mustLogin(t, http.StatusInternalServerError, "internal_error", attacker.code(t))
+}
+
 // TestTwoFactorCodeGuessingLocksTheAccount covers someone who holds the password.
 func TestTwoFactorCodeGuessingLocksTheAccount(t *testing.T) {
 	api := apitest.New(t)
@@ -456,6 +472,10 @@ func TestOperatorCanTurnTwoFactorOff(t *testing.T) {
 
 	if err := auth.DisableMFAByOperator(ctx, api.Pool, recorder, "  "+strings.ToUpper(u.Email)); err != nil {
 		t.Fatal(err)
+	}
+	var sessions int
+	if err := api.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM refresh_tokens WHERE user_id = $1 AND revoked_at IS NULL`, u.ID).Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("%d sessions outlived the reset: %v", sessions, err)
 	}
 	u.mustLogin(t, http.StatusOK, "", "")
 	var live int
