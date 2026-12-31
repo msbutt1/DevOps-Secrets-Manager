@@ -3,7 +3,7 @@ import { Panel } from '@/components/win95';
 import { Shield, AlertTriangle } from 'lucide-react';
 import { useEffect } from 'react';
 
-const LAST_UPDATED = '16 September 2026';
+const LAST_UPDATED = '30 December 2026';
 const CONTACT = 'msbutt112004@gmail.com';
 
 const Section = ({
