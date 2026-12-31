@@ -14,7 +14,7 @@ func TestRateLimits(t *testing.T) {
 	// Login attempts are limited per email (10 per 5 minutes). An unknown address is used so the
 	// account lockout, which starts after five failures, does not answer first.
 	target := "Probed.Address@example.test"
-	wrong := map[string]string{"email": target, "password": "not-the-password"}
+	wrong := map[string]string{"email": target, "password": "not-the-password"} // guard:allow (not a real secret)
 	for i := 0; i < 10; i++ {
 		api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", wrong)
 	}

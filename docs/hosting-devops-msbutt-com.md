@@ -39,7 +39,7 @@ the top right of the project dashboard, or **Dashboard → Connection string**. 
 already contains the user, the password, the host and the database name:
 
 ```
-postgresql://neondb_owner:npg_xxxxxxxx@ep-cool-name-a1b2c3.us-east-1.aws.neon.tech/neondb?sslmode=require
+postgresql://neondb_owner:...@ep-cool-name-a1b2c3.us-east-1.aws.neon.tech/neondb?sslmode=require
 ```
 
 That single string is all the API needs: it reads `DATABASE_URL` and prefers it over the

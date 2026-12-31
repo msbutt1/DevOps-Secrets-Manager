@@ -7,7 +7,7 @@ import (
 
 func TestEncryptValueRoundTrip(t *testing.T) {
 	dek := testKey(t)
-	for _, plaintext := range [][]byte{[]byte("postgres://user:pass@db/app"), {}, bytes.Repeat([]byte{0xff}, 64*1024)} {
+	for _, plaintext := range [][]byte{[]byte("postgres://user:pass@db/app"), {}, bytes.Repeat([]byte{0xff}, 64*1024)} { // guard:allow (not a real secret)
 		ciphertext, nonce, err := EncryptValue(plaintext, dek)
 		if err != nil {
 			t.Fatal(err)

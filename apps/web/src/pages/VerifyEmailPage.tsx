@@ -13,7 +13,7 @@ export const VerifyEmailPage = () => {
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
 
-  const token = searchParams.get('token');
+  const token = searchParams.get('token'); // guard:allow (scanner false positive: no value here)
 
   useEffect(() => {
     if (!token) {

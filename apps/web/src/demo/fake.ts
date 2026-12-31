@@ -229,7 +229,7 @@ function createRoutes(db: State, leave: () => void): Route[] {
     given('Current password is required', body.password);
     if (db.mfa.enabled) throw conflict('mfa_already_enabled', 'two-factor login is already on');
     db.mfa.pending = true;
-    const secret = 'DEMONOTAREALSECRET';
+    const secret = 'DEMONOTAREALSECRET'; // guard:allow (not a real secret)
     const issuer = encodeURIComponent('Vault Console demo');
     return {
       secret,

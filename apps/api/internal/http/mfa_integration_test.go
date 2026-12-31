@@ -172,7 +172,7 @@ func TestTwoFactorEnrolment(t *testing.T) {
 		RefreshToken string `json:"refresh_token"`
 	}
 	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": apitest.TestPassword}).Decode(t, &current)
-	user.Token = current.AccessToken
+	user.Token = current.AccessToken // guard:allow (scanner false positive: no value here)
 
 	setupMFA(t, api, user)
 	secret := setupMFA(t, api, user) // replaces the unconfirmed one
