@@ -13,7 +13,7 @@ import { useDocumentTitle } from '@/hooks/use-document-title';
 export const InvitePage = () => {
   useDocumentTitle('Invitation');
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token') ?? '';
+  const token = searchParams.get('token') ?? ''; // guard:allow (not a real secret)
   const { user, isAuthenticated, isLoading: authLoading, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();

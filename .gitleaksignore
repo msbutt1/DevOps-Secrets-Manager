@@ -1,0 +1,8 @@
+# Reviewed history findings: none is a usable secret.
+# Test passwords and tokens
+8915b5b96773eaef4d1c2e542cbd1e62f2362ee7:apps/api/internal/http/password_reset_integration_test.go:generic-api-key:31
+8915b5b96773eaef4d1c2e542cbd1e62f2362ee7:apps/api/internal/http/password_reset_integration_test.go:generic-api-key:42
+18b55a78c8738e164765bc8ae1d5643cb3a7ed17:apps/cli/src/cli/run.rs:generic-api-key:190
+52fe13636d156cc0fd45d59e59a9a786285b8fd5:apps/api/internal/apitest/apitest.go:generic-api-key:54
+# Old example keys; the API refuses to start with them (apps/api/internal/crypto/keycheck.go)
+a0e0f3a5651f2a66cd466536b0f2d99a22f7ec08:.env.example:generic-api-key:11

@@ -441,7 +441,7 @@ describe('VaultPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^production/ }));
     await screen.findByText('CHARLIE');
     fireEvent.click(screen.getByRole('button', { name: /Service Tokens/ }));
-    await act(async () => finish({ id: 't1', name: 'deploy', token: 'development-only' } as never));
+    await act(async () => finish({ id: 't1', name: 'deploy', token: 'development-only' } as never)); // guard:allow (not a real secret)
     expect(screen.getByRole('dialog', { name: /production/ })).toBeInTheDocument();
     expect(screen.queryByText('development-only')).not.toBeInTheDocument();
   });

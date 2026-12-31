@@ -75,14 +75,14 @@ func demoVaults() []demoVault {
 			Members:     map[string]string{"priya@demo.dev": "admin", "marcus@demo.dev": "developer", "ops-bot@demo.dev": "viewer"},
 			Environments: map[string][]demoSecret{
 				"development": {
-					{Key: "DATABASE_URL", Value: "postgres://payments:demo-dev-password@localhost:5432/payments", Description: "Local Postgres"},
+					{Key: "DATABASE_URL", Value: "postgres://payments:demo-dev-password@localhost:5432/payments", Description: "Local Postgres"}, // guard:allow (not a real secret)
 				},
 				"staging": {
-					{Key: "DATABASE_URL", Value: "postgres://payments:demo-staging-password@staging-db.internal:5432/payments", Description: "Staging Postgres"},
+					{Key: "DATABASE_URL", Value: "postgres://payments:demo-staging-password@staging-db.internal:5432/payments", Description: "Staging Postgres"}, // guard:allow (not a real secret)
 					{Key: "STRIPE_SECRET_KEY", Value: "sk_test_demo_51HxStagingKeyNotReal", Description: "Stripe test key"},
 				},
 				"production": {
-					{Key: "DATABASE_URL", Value: "postgres://payments:demo-prod-password@prod-db.internal:5432/payments", Description: "Primary Postgres", RotationDays: 90},
+					{Key: "DATABASE_URL", Value: "postgres://payments:demo-prod-password@prod-db.internal:5432/payments", Description: "Primary Postgres", RotationDays: 90}, // guard:allow (not a real secret)
 					{Key: "STRIPE_SECRET_KEY", Value: "sk_live_demo_51HxProductionKeyNotReal", Description: "Stripe API key", RotationDays: 90},
 					{Key: "REDIS_URL", Value: "redis://:demo-redis-password@cache.internal:6379/0", Description: "Session cache"},
 					{Key: "JWT_SIGNING_KEY", Value: "demo-signing-key-9f2c1e7a4b8d", Description: "Access token signing", RotationDays: 30},

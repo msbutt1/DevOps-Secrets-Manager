@@ -23,7 +23,7 @@ describe('TwoFactorSettings', () => {
 
   it('turns two-factor on and keeps the codes on screen until they are saved', async () => {
     const setup = vi.spyOn(authApi, 'mfaSetup').mockResolvedValue({
-      secret: 'ABCDEFGHIJKLMNOP',
+      secret: 'ABCDEFGHIJKLMNOP', // guard:allow (not a real secret)
       otpauthUri: 'otpauth://totp/Vault%20Console:a@b.test?secret=ABCDEFGHIJKLMNOP',
     });
     const enable = vi

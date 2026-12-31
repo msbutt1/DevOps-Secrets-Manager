@@ -7,7 +7,7 @@ import (
 )
 
 func TestEdgeAuth(t *testing.T) {
-	const token = "s3cret-edge-token"
+	const token = "s3cret-edge-token" // guard:allow (not a real secret)
 
 	reached := false
 	handler := edgeAuth(token)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -51,7 +51,7 @@ func TestLogsNeverContainCredentials(t *testing.T) {
 	api.MustDo(http.StatusCreated, "POST", "/auth/register", "", map[string]string{"email": email, "password": password, "name": "Log Checker"})
 	verification := api.Email.WaitForToken(t, email)
 	api.MustDo(http.StatusOK, "POST", "/auth/verify-email", "", map[string]string{"token": verification})
-	api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": email, "password": "Wrong-Password-Attempt-1"})
+	api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": email, "password": "Wrong-Password-Attempt-1"}) // guard:allow (not a real secret)
 	var tokens tokenPair
 	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": email, "password": password}).Decode(t, &tokens)
 	remember(password, "Wrong-Password-Attempt-1", verification, tokens.AccessToken, tokens.RefreshToken)
@@ -98,7 +98,7 @@ func TestLogsNeverContainCredentials(t *testing.T) {
 	newPassword := "Logging-Test-Lantern-Moss-8"
 	api.MustDo(http.StatusOK, "POST", "/auth/change-password", token, map[string]string{"current_password": password, "new_password": newPassword})
 	remember(newPassword)
-	api.Do("GET", "/vaults?api_key=query-string-credential-5e6f", token, nil)
+	api.Do("GET", "/vaults?api_key=query-string-credential-5e6f", token, nil) // guard:allow (not a real secret)
 	remember("query-string-credential-5e6f")
 
 	// Logout

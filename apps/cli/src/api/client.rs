@@ -246,7 +246,7 @@ impl ApiClient {
     ) -> Result<Tokens, ApiError> {
         let request = LoginRequest {
             email: email.to_string(),
-            password: password.to_string(),
+            password: password.to_string(), // guard:allow (not a real secret)
             code: code.map(str::to_string),
         };
 

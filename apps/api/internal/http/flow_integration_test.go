@@ -59,7 +59,7 @@ func TestAuthLifecycle(t *testing.T) {
 	api.MustDo(http.StatusBadRequest, "POST", "/auth/change-password", third.AccessToken, map[string]string{"current_password": "wrong", "new_password": "Another-Passw0rd!"})
 	api.MustDo(http.StatusOK, "POST", "/auth/change-password", third.AccessToken, map[string]string{"current_password": apitest.TestPassword, "new_password": "Another-Passw0rd!"})
 	api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": email, "password": apitest.TestPassword})
-	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": email, "password": "Another-Passw0rd!"})
+	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": email, "password": "Another-Passw0rd!"}) // guard:allow (not a real secret)
 }
 
 // TestSecretLifecycleIsAudited walks a team through the main flow and checks that the audit log

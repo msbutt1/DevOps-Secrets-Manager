@@ -35,7 +35,7 @@ func TestPasswordReset(t *testing.T) {
 
 	// Lock the account, then reset: the lock is cleared, sessions end, the old password stops working.
 	for i := 0; i < 5; i++ {
-		api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": "Wrong-Guess-Number-1"})
+		api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": "Wrong-Guess-Number-1"}) // guard:allow (not a real secret)
 	}
 	api.MustDo(http.StatusTooManyRequests, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": apitest.TestPassword})
 
