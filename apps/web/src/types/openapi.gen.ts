@@ -1377,9 +1377,9 @@ export interface components {
       name: string;
       role: components['schemas']['Role'];
       /** @description Members need two-factor login */
-      require_mfa?: boolean;
+      require_mfa: boolean;
       /** @description The caller is refused until they enable two-factor login */
-      mfa_blocked?: boolean;
+      mfa_blocked: boolean;
       member_count?: number;
       vault_count?: number;
       /** Format: date-time */

@@ -2093,7 +2093,7 @@ components:
     Organization:
       type: object
       description: When `mfa_blocked` is true, the counts and dates are left out.
-      required: [id, name, role]
+      required: [id, name, role, require_mfa, mfa_blocked]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }

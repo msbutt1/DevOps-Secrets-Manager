@@ -8,19 +8,59 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 )
 
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	db storage.Querier
 }
 
 // NewPostgresRepository creates a PostgreSQL-backed organization repository
 func NewPostgresRepository(pool *pgxpool.Pool) Repository {
-	return &postgresRepository{pool: pool}
+	return &postgresRepository{db: pool}
 }
 
-const organizationSelect = `
-	SELECT o.id, o.name, uo.role, o.created_at, o.updated_at,
+func (r *postgresRepository) WithTx(tx storage.Querier) Repository {
+	return &postgresRepository{db: tx}
+}
+
+func (r *postgresRepository) Lock(ctx context.Context, orgID uuid.UUID) error {
+	// NO KEY UPDATE: audit entries and new memberships take a key share lock on the row
+	if _, err := r.db.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, orgID); err != nil {
+		return fmt.Errorf("failed to lock organization: %w", err)
+	}
+	return nil
+}
+
+func (r *postgresRepository) LockUser(ctx context.Context, userID uuid.UUID) error {
+	if _, err := r.db.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return fmt.Errorf("failed to lock user: %w", err)
+	}
+	return nil
+}
+
+func (r *postgresRepository) HasMFA(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var enabled bool
+	if err := r.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_mfa WHERE user_id = $1 AND enabled_at IS NOT NULL)`, userID).Scan(&enabled); err != nil {
+		return false, fmt.Errorf("failed to check two-factor login: %w", err)
+	}
+	return enabled, nil
+}
+
+func (r *postgresRepository) SetRequireMFA(ctx context.Context, orgID uuid.UUID, require bool) error {
+	tag, err := r.db.Exec(ctx, `UPDATE organizations SET require_mfa = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, orgID, require)
+	if err != nil {
+		return fmt.Errorf("failed to change the two-factor requirement: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+var organizationSelect = `
+	SELECT o.id, o.name, uo.role, o.require_mfa, o.id IN (` + policy.BlockedOrganizationsSQL("$1") + `), o.created_at, o.updated_at,
 		(SELECT COUNT(*) FROM user_organizations m WHERE m.organization_id = o.id),
 		(SELECT COUNT(*) FROM vaults v WHERE v.organization_id = o.id AND v.deleted_at IS NULL)
 	FROM organizations o
@@ -30,14 +70,14 @@ const organizationSelect = `
 
 func scanOrganization(row pgx.Row) (*Organization, error) {
 	var o Organization
-	if err := row.Scan(&o.ID, &o.Name, &o.Role, &o.CreatedAt, &o.UpdatedAt, &o.MemberCount, &o.VaultCount); err != nil {
+	if err := row.Scan(&o.ID, &o.Name, &o.Role, &o.RequireMFA, &o.MFABlocked, &o.CreatedAt, &o.UpdatedAt, &o.MemberCount, &o.VaultCount); err != nil {
 		return nil, err
 	}
 	return &o, nil
 }
 
 func (r *postgresRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]*Organization, error) {
-	rows, err := r.pool.Query(ctx, organizationSelect+` ORDER BY o.name, o.created_at`, userID)
+	rows, err := r.db.Query(ctx, organizationSelect+` ORDER BY o.name, o.created_at`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list organizations: %w", err)
 	}
@@ -55,7 +95,7 @@ func (r *postgresRepository) ListForUser(ctx context.Context, userID uuid.UUID) 
 }
 
 func (r *postgresRepository) GetForUser(ctx context.Context, orgID, userID uuid.UUID) (*Organization, error) {
-	o, err := scanOrganization(r.pool.QueryRow(ctx, organizationSelect+` AND o.id = $2`, userID, orgID))
+	o, err := scanOrganization(r.db.QueryRow(ctx, organizationSelect+` AND o.id = $2`, userID, orgID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -66,7 +106,7 @@ func (r *postgresRepository) GetForUser(ctx context.Context, orgID, userID uuid.
 }
 
 func (r *postgresRepository) Rename(ctx context.Context, orgID uuid.UUID, name string) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE organizations SET name = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, orgID, name)
+	tag, err := r.db.Exec(ctx, `UPDATE organizations SET name = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, orgID, name)
 	if err != nil {
 		return fmt.Errorf("failed to rename organization: %w", err)
 	}
@@ -93,7 +133,7 @@ func scanMember(row pgx.Row) (*Member, error) {
 }
 
 func (r *postgresRepository) ListMembers(ctx context.Context, orgID uuid.UUID) ([]*Member, error) {
-	rows, err := r.pool.Query(ctx, memberSelect+` ORDER BY uo.created_at, u.email`, orgID)
+	rows, err := r.db.Query(ctx, memberSelect+` ORDER BY uo.created_at, u.email`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list organization members: %w", err)
 	}
@@ -111,7 +151,7 @@ func (r *postgresRepository) ListMembers(ctx context.Context, orgID uuid.UUID) (
 }
 
 func (r *postgresRepository) GetMember(ctx context.Context, orgID, userID uuid.UUID) (*Member, error) {
-	m, err := scanMember(r.pool.QueryRow(ctx, memberSelect+` AND uo.user_id = $2`, orgID, userID))
+	m, err := scanMember(r.db.QueryRow(ctx, memberSelect+` AND uo.user_id = $2`, orgID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrMemberNotFound
 	}
@@ -123,12 +163,12 @@ func (r *postgresRepository) GetMember(ctx context.Context, orgID, userID uuid.U
 
 func (r *postgresRepository) CountOwners(ctx context.Context, orgID uuid.UUID) (int, error) {
 	var n int
-	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM user_organizations WHERE organization_id = $1 AND role = 'owner'`, orgID).Scan(&n)
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM user_organizations WHERE organization_id = $1 AND role = 'owner'`, orgID).Scan(&n)
 	return n, err
 }
 
 func (r *postgresRepository) UpdateMemberRole(ctx context.Context, orgID, userID uuid.UUID, role string) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE user_organizations SET role = $3 WHERE organization_id = $1 AND user_id = $2`, orgID, userID, role)
+	tag, err := r.db.Exec(ctx, `UPDATE user_organizations SET role = $3 WHERE organization_id = $1 AND user_id = $2`, orgID, userID, role)
 	if err != nil {
 		return fmt.Errorf("failed to update member role: %w", err)
 	}
@@ -139,23 +179,17 @@ func (r *postgresRepository) UpdateMemberRole(ctx context.Context, orgID, userID
 }
 
 func (r *postgresRepository) RemoveMember(ctx context.Context, orgID, userID uuid.UUID) error {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	if _, err := tx.Exec(ctx, `
+	if _, err := r.db.Exec(ctx, `
 		DELETE FROM vault_members vm USING vaults v
 		WHERE vm.vault_id = v.id AND v.organization_id = $1 AND vm.user_id = $2`, orgID, userID); err != nil {
 		return fmt.Errorf("failed to remove vault memberships: %w", err)
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM user_organizations WHERE organization_id = $1 AND user_id = $2`, orgID, userID)
+	tag, err := r.db.Exec(ctx, `DELETE FROM user_organizations WHERE organization_id = $1 AND user_id = $2`, orgID, userID)
 	if err != nil {
 		return fmt.Errorf("failed to remove member: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrMemberNotFound
 	}
-	return tx.Commit(ctx)
+	return nil
 }

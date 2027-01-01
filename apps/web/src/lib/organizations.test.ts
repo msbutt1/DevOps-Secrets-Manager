@@ -5,6 +5,8 @@ const org = (id: string, vaultCount: number): Organization => ({
   id,
   name: id,
   role: 'developer',
+  requireMfa: false,
+  mfaBlocked: false,
   memberCount: 1,
   vaultCount,
   createdAt: '2026-01-01T00:00:00Z',

@@ -291,6 +291,8 @@ function createRoutes(db: State, leave: () => void): Route[] {
   const orgOut = () => ({
     ...organization,
     role: me.org_role,
+    require_mfa: false,
+    mfa_blocked: false,
     member_count: db.people.length,
     vault_count: db.vaults.length,
   });
@@ -317,7 +319,7 @@ function createRoutes(db: State, leave: () => void): Route[] {
   on('get', '/orgs/{id}', 200, ({ ids: [id] }) => (ownOrg(id), orgOut()));
   on('patch', '/orgs/{id}', 200, ({ ids: [id], body }) => {
     ownOrg(id);
-    const name = body.name.trim();
+    const name = (body.name ?? organization.name).trim();
     if (!name || name.length > 100)
       throw invalid('organization names must be 1-100 characters', 'invalid_request');
     const old = organization.name;
