@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -97,18 +98,15 @@ func (h *VaultHandlers) HandleRotateKey(w http.ResponseWriter, r *http.Request) 
 	if _, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionVaultRotateKey, "Vault", h.logPolicyError); !ok {
 		return
 	}
-	vault, err := h.vaultService.GetVault(r.Context(), vaultID)
-	if err != nil {
-		h.handleVaultError(w, r, err)
-		return
-	}
-
 	// A large vault can take longer than the server's usual write timeout, which would drop the
 	// answer to a rotation that went through
 	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(rotateKeyTimeout)); err != nil {
 		h.logger.WarnContext(r.Context(), "Could not extend the write deadline", slog.Any("error", err))
 	}
-	result, err := keys.RotateVaultDEK(r.Context(), h.db, h.keyring, vaultID)
+	result, err := keys.RotateVaultDEK(r.Context(), h.db, h.keyring, h.auditService, vaultID, claims.UserID)
+	if writeTxError(w, err) {
+		return
+	}
 	if errors.Is(err, keys.ErrVaultNotFound) {
 		h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")
 		return
@@ -118,14 +116,6 @@ func (h *VaultHandlers) HandleRotateKey(w http.ResponseWriter, r *http.Request) 
 		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to rotate the vault key")
 		return
 	}
-
-	// The key has changed even if the caller has gone, so the record must not depend on them
-	_ = h.auditService.Record(context.WithoutCancel(r.Context()), audit.Event{
-		UserID: claims.UserID, Action: audit.ActionVaultKeyRotated,
-		TargetType: "vault", TargetID: &vault.ID, TargetName: vault.Name,
-		OrganizationID: &vault.OrganizationID, VaultID: &vault.ID,
-		Metadata: map[string]interface{}{"secrets_reencrypted": result.SecretsReencrypted},
-	})
 
 	h.respondJSON(w, http.StatusOK, VaultKeyRotationResponse{
 		VaultID:            vaultID,
@@ -187,27 +177,25 @@ func (h *VaultHandlers) HandleCreateVault(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Create vault
-	vault, err := h.vaultService.CreateVault(r.Context(), orgID, req.Name, req.Description, claims.UserID)
+	// The vault and its creator's membership are one change
+	var vault *vaults.Vault
+	err = h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		var err error
+		if vault, err = h.vaultService.WithTx(tx).CreateVault(ctx, orgID, req.Name, req.Description, claims.UserID); err != nil {
+			return nil, err
+		}
+		// Add creator as owner in vault_members
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO vault_members (vault_id, user_id, role, added_by, created_at) VALUES ($1, $2, 'owner', $2, NOW())`,
+			vault.ID, claims.UserID); err != nil {
+			return nil, fmt.Errorf("add creator to vault members: %w", err)
+		}
+		return []audit.Event{vaultEvent(claims.UserID, audit.ActionVaultCreated, vault)}, nil
+	})
 	if err != nil {
 		h.handleVaultError(w, r, err)
 		return
 	}
-
-	// Add creator as owner in vault_members
-	_, err = h.db.Exec(r.Context(),
-		`INSERT INTO vault_members (vault_id, user_id, role, added_by, created_at) VALUES ($1, $2, 'owner', $2, NOW())`,
-		vault.ID, claims.UserID)
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to add creator to vault_members", slog.Any("error", err))
-		// Continue anyway - vault was created successfully
-	}
-
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: claims.UserID, Action: audit.ActionVaultCreated,
-		TargetType: "vault", TargetID: &vault.ID, TargetName: vault.Name,
-		OrganizationID: &vault.OrganizationID, VaultID: &vault.ID,
-	})
 
 	// Return response without encrypted_dek
 	h.respondJSON(w, http.StatusCreated, h.toVaultResponse(r.Context(), vault, claims.UserID))
@@ -324,17 +312,21 @@ func (h *VaultHandlers) HandleUpdateVault(w http.ResponseWriter, r *http.Request
 	}
 
 	// Update vault
-	updatedVault, err := h.vaultService.UpdateVault(r.Context(), vaultID, req.Name, req.Description)
+	var updatedVault *vaults.Vault
+	err = h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		if _, err := vaults.Lock(ctx, tx, vaultID, vaults.LockWrite); err != nil {
+			return nil, err
+		}
+		var err error
+		if updatedVault, err = h.vaultService.WithTx(tx).UpdateVault(ctx, vaultID, req.Name, req.Description); err != nil {
+			return nil, err
+		}
+		return []audit.Event{vaultEvent(claims.UserID, audit.ActionVaultUpdated, updatedVault)}, nil
+	})
 	if err != nil {
 		h.handleVaultError(w, r, err)
 		return
 	}
-
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: claims.UserID, Action: audit.ActionVaultUpdated,
-		TargetType: "vault", TargetID: &updatedVault.ID, TargetName: updatedVault.Name,
-		OrganizationID: &updatedVault.OrganizationID, VaultID: &updatedVault.ID,
-	})
 
 	h.respondJSON(w, http.StatusOK, h.toVaultResponse(r.Context(), updatedVault, claims.UserID))
 }
@@ -360,25 +352,32 @@ func (h *VaultHandlers) HandleDeleteVault(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	vault, err := h.vaultService.GetVault(r.Context(), vaultID)
+	// Delete vault
+	err = h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		vault, err := vaults.Lock(ctx, tx, vaultID, vaults.LockWrite)
+		if err != nil {
+			return nil, err
+		}
+		if err := h.vaultService.WithTx(tx).DeleteVault(ctx, vaultID); err != nil {
+			return nil, err
+		}
+		return []audit.Event{vaultEvent(claims.UserID, audit.ActionVaultDeleted, vault)}, nil
+	})
 	if err != nil {
 		h.handleVaultError(w, r, err)
 		return
 	}
 
-	// Delete vault
-	if err := h.vaultService.DeleteVault(r.Context(), vaultID); err != nil {
-		h.handleVaultError(w, r, err)
-		return
-	}
+	w.WriteHeader(http.StatusNoContent)
+}
 
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: claims.UserID, Action: audit.ActionVaultDeleted,
+// vaultEvent describes something done to a vault.
+func vaultEvent(userID uuid.UUID, action string, vault *vaults.Vault) audit.Event {
+	return audit.Event{
+		UserID: userID, Action: action,
 		TargetType: "vault", TargetID: &vault.ID, TargetName: vault.Name,
 		OrganizationID: &vault.OrganizationID, VaultID: &vault.ID,
-	})
-
-	w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // defaultOrganization is where a vault goes when the request names none: the caller's oldest
@@ -478,6 +477,9 @@ func (h *VaultHandlers) getVaultCounts(ctx context.Context, vaultID uuid.UUID) (
 
 // handleVaultError maps vault service errors to appropriate HTTP responses
 func (h *VaultHandlers) handleVaultError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeTxError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, vaults.ErrNotFound):
 		h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")

@@ -166,8 +166,9 @@ type VaultRotation struct {
 // RotateVaultDEK gives a vault a new data key and re-encrypts all of its secret values,
 // including deleted ones, in one transaction. The vault row is locked first, so secret writes
 // (which take a share lock on it and check the data key) wait and then retry with the new key.
-// The new data key is wrapped with the current master key.
-func RotateVaultDEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, vaultID uuid.UUID) (VaultRotation, error) {
+// The new data key is wrapped with the current master key. The audit entry is part of the same
+// transaction, appended after the re-encryption so that nobody waits on the log meanwhile.
+func RotateVaultDEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring, auditService audit.AuditService, vaultID, actorID uuid.UUID) (VaultRotation, error) {
 	var result VaultRotation
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -175,9 +176,14 @@ func RotateVaultDEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Key
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '4s'`); err != nil {
+		return result, fmt.Errorf("set lock timeout: %w", err)
+	}
 	var wrapped []byte
 	var version int
-	err = tx.QueryRow(ctx, `SELECT encrypted_dek, kek_version FROM vaults WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, vaultID).Scan(&wrapped, &version)
+	var name string
+	var orgID uuid.UUID
+	err = tx.QueryRow(ctx, `SELECT encrypted_dek, kek_version, name, organization_id FROM vaults WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, vaultID).Scan(&wrapped, &version, &name, &orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, ErrVaultNotFound
 	}
@@ -278,7 +284,12 @@ func RotateVaultDEK(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Key
 	if _, err := tx.Exec(ctx, `UPDATE vaults SET encrypted_dek = $2, kek_version = $3 WHERE id = $1`, vaultID, newWrapped, newVersion); err != nil {
 		return result, fmt.Errorf("update vault: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := auditService.CommitWith(ctx, tx, audit.Event{
+		UserID: actorID, Action: audit.ActionVaultKeyRotated,
+		TargetType: "vault", TargetID: &vaultID, TargetName: name,
+		OrganizationID: &orgID, VaultID: &vaultID,
+		Metadata: map[string]interface{}{"secrets_reencrypted": len(secrets)},
+	}); err != nil {
 		return result, err
 	}
 	result.SecretsReencrypted = len(secrets)

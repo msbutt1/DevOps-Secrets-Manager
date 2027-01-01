@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
@@ -107,6 +108,29 @@ func writeTxError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// refusal is an answer decided inside a transaction; returning it rolls the transaction back.
+type refusal struct {
+	status        int
+	code, message string
+}
+
+func (e *refusal) Error() string { return e.message }
+
+// authorizeInTx checks the caller again on the locked rows of tx.
+func authorizeInTx(ctx context.Context, tx pgx.Tx, userID, vaultID uuid.UUID, action policy.Action) (string, error) {
+	role, result, err := checkVaultAccess(ctx, policy.NewPolicyService(tx), userID, vaultID, action)
+	switch result {
+	case accessAllowed:
+		return role, nil
+	case accessNotFound:
+		return "", &refusal{http.StatusNotFound, "not_found", "Vault not found"}
+	case accessForbidden:
+		return "", &refusal{http.StatusForbidden, "forbidden", "Your role on this vault does not allow this action"}
+	default:
+		return "", err
+	}
 }
 
 // writeError writes a JSON error response.

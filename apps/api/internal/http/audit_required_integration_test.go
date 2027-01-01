@@ -106,3 +106,31 @@ func TestAuthAtomicNeedsTheAuditEntry(t *testing.T) {
 		t.Fatalf("%d logout entries, %v", logouts, err)
 	}
 }
+
+func TestAdminAtomicNeedsTheAuditEntry(t *testing.T) {
+	f := newFixture(t)
+	api, token := f.api, f.owner.Token
+	teammate := f.member(t, "Tess Teammate", "developer", f.vaultID, "viewer")
+	other := f.member(t, "Otto Other", "developer", "", "")
+	member := "/vaults/" + f.vaultID + "/members/" + teammate.ID.String()
+	vaultTables := []string{"vaults", "vault_members", "environments", "secrets", "secret_versions"}
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/vaults", map[string]string{"name": "unrecorded"}},
+		{"PUT", "/vaults/" + f.vaultID, map[string]string{"name": "unrecorded"}},
+		{"DELETE", "/vaults/" + f.vaultID, nil},
+		{"POST", "/vaults/" + f.vaultID + "/rotate-key", nil},
+		{"POST", "/vaults/" + f.vaultID + "/envs", map[string]string{"name": "unrecorded"}},
+		{"PUT", "/envs/" + f.envID, map[string]string{"name": "unrecorded"}},
+		{"DELETE", "/envs/" + f.envID, nil},
+		{"POST", "/vaults/" + f.vaultID + "/members", map[string]string{"email": other.Email, "role": "viewer"}},
+		{"PUT", member, map[string]string{"role": "oncall"}},
+		{"DELETE", member, nil},
+	} {
+		unrecorded(t, api, vaultTables, c.method, c.path, token, c.body)
+	}
+	api.MustDo(http.StatusOK, "POST", "/secrets/"+f.secretID+"/reveal", token, nil)
+}
