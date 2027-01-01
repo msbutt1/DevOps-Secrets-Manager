@@ -1,10 +1,12 @@
 package http_test
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/apitest"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 )
@@ -30,6 +32,10 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 	api.MustDo(http.StatusOK, "POST", "/auth/mfa/enable", f.owner.Token, map[string]string{"code": u.code(t)})
 	var recovery recoveryCodesBody
 	api.MustDo(http.StatusOK, "POST", "/auth/mfa/recovery-codes", f.owner.Token, map[string]string{"password": apitest.TestPassword, "code": u.code(t)}).Decode(t, &recovery)
+	// Only an owner with two-factor login on can require it of the team
+	for _, required := range []bool{true, false} {
+		api.MustDo(http.StatusOK, "PATCH", "/orgs/"+f.owner.OrgID.String(), f.owner.Token, map[string]any{"require_mfa": required})
+	}
 	api.MustDo(http.StatusNoContent, "POST", "/auth/mfa/disable", f.owner.Token, map[string]string{"password": apitest.TestPassword, "code": recovery.RecoveryCodes[0]})
 	api.MustDo(http.StatusNoContent, "DELETE", "/secrets/"+f.createSecret(t, f.envID, "TEMP", "x"), f.owner.Token, nil)
 	api.MustDo(http.StatusNoContent, "DELETE", "/envs/"+f.createEnv(t, f.vaultID, "scratch"), f.owner.Token, nil)
@@ -70,6 +76,18 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 		"invite_token": api.Email.WaitForToken(t, "joiner@example.test"),
 	})
 
+	var session struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	api.MustDo(http.StatusOK, "POST", "/auth/login", "", map[string]string{"email": teammate.Email, "password": apitest.TestPassword}).Decode(t, &session)
+	api.MustDo(http.StatusOK, "POST", "/auth/refresh", "", map[string]string{"refresh_token": session.RefreshToken}).Decode(t, &session)
+	api.MustDo(http.StatusNoContent, "POST", "/auth/logout", "", map[string]string{"refresh_token": session.RefreshToken})
+	// Someone who has registered and not yet verified asks for another link
+	api.MustDo(http.StatusCreated, "POST", "/auth/register", "", map[string]string{
+		"email": "unverified@example.test", "password": apitest.TestPassword, "name": "Unverified",
+	})
+	api.MustDo(http.StatusAccepted, "POST", "/auth/resend-verification", "", map[string]string{"email": "unverified@example.test"})
+
 	// Last, because it signs the owner out everywhere (the access token keeps working briefly)
 	previousToken := api.Email.WaitForToken(t, f.owner.Email)
 	api.MustDo(http.StatusAccepted, "POST", "/auth/forgot-password", "", map[string]string{"email": f.owner.Email})
@@ -85,6 +103,21 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 			seen[e.Action] = e
 		}
 	}
+	// Account events belong to no organization, so only the account they are about sees them
+	rows, err := api.Pool.Query(context.Background(), `SELECT DISTINCT action FROM audit_logs WHERE user_id <> $1 AND action LIKE 'user.%'`, f.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	others, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range others {
+		if _, ok := seen[action]; !ok {
+			seen[action] = auditEvent{}
+		}
+	}
+
 	var missing []string
 	for _, action := range audit.Actions {
 		// Written only by "keys accept-audit-gap", never by the API (see audit/gap_integration_test.go)

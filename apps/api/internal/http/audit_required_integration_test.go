@@ -175,3 +175,22 @@ func TestSecretAtomicNeedsTheAuditEntry(t *testing.T) {
 		t.Fatalf("a failed batch changed the database:\n%s\nwas:\n%s", after, before)
 	}
 }
+
+func TestTokenAtomicNeedsTheAuditEntry(t *testing.T) {
+	f := newFixture(t)
+	api, token := f.api, f.owner.Token
+	var created struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	api.MustDo(http.StatusCreated, "POST", "/envs/"+f.envID+"/tokens", token, map[string]any{"name": "ci"}).Decode(t, &created)
+	tables := []string{"service_tokens"}
+	unrecorded(t, api, tables, "POST", "/envs/"+f.envID+"/tokens", token, map[string]any{"name": "unrecorded"})
+	unrecorded(t, api, tables, "DELETE", "/tokens/"+created.ID, token, nil)
+	unrecorded(t, api, tables, "GET", "/token/secrets", created.Token, nil)
+	// Refusing an unknown token needs no entry
+	repair := breakAudit(t, api)
+	api.MustDo(http.StatusUnauthorized, "GET", "/token/secrets", "dsm_st_unknown", nil)
+	repair()
+	api.MustDo(http.StatusOK, "GET", "/token/secrets", created.Token, nil)
+}
