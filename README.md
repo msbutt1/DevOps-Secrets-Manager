@@ -312,6 +312,10 @@ Anyone can turn it on under **Settings, Security**: scan the QR code with an aut
 recovery codes, which are shown only once. From then on the web app and `secrets login` ask for
 a code after the password. Service tokens are not affected.
 
+An organization owner who has two-factor login can require it for the whole organization, on the
+organization page. Members without it then get 403 `org_mfa_required` for that organization's data
+until they set it up; their other organizations are unaffected.
+
 Someone who has lost both the authenticator and the recovery codes needs the person who runs the
 server. Check who is asking first, then run `keys disable-mfa <email>`
 (see [docs/operations.md](docs/operations.md#two-factor-lockouts)).

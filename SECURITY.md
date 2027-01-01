@@ -103,8 +103,9 @@ Only the latest release receives security fixes.
 
 ### Known limitations
 
-- Two-factor login is per person and optional; an organization cannot require it. There are no
-  passkeys or hardware keys, and no single sign-on.
+- Two-factor login is off until a person turns it on. An organization owner can require it, which
+  blocks members without it from that organization's data. Service tokens are not users and are not
+  affected. There are no passkeys or hardware keys, and no single sign-on.
 - An authenticator code can be phished: a page that imitates the login can pass the code on
   within its 30 seconds.
 - Keys come from environment variables; there is no integration with a cloud KMS or HSM.
@@ -126,10 +127,10 @@ them first, needs the code printed for exactly those rows, is never run by the A
 
 **An altered chain record stops the log.** If the chain's head record or key has been changed, or
 the chain record removed while chained entries exist, the API will not write new audit entries until it is dealt with,
-rather than sign over what was done. The actions themselves still go ahead, and each entry that
-is not recorded is logged as an error. This is deliberate, and it means someone with database
-write access can switch auditing off this way: alert on `failed to append audit log` in the
-API's logs.
+rather than sign over what was done. Until it is dealt with, every action that needs an entry is
+refused with 503 `audit_unavailable`: nothing is changed, no value is returned and nobody can sign
+in. Someone with database write access can therefore stop the service this way, but cannot make it
+carry on without a record. Alert on `failed to append audit log` in the API's logs.
 
 Check the log with `keys verify-audit` (see
 [docs/operations.md](docs/operations.md#checking-the-audit-log)). Nothing checks it on its own,
@@ -144,9 +145,10 @@ It **cannot** detect:
   chain record can edit the old entries, and the API will seal the result at its next start. They
   cannot reproduce the old hashes, and the reported start date changes.
 - **Anyone who holds the master key**, including whoever controls the API host, rewriting the log.
-- **Events that were never recorded.** If an entry cannot be written the action still goes ahead,
-  and the failure is only in the API's logs. The exceptions are turning two-factor login on or
-  off and using or replacing recovery codes: those do not happen without their entry. Changes made directly in the database are not events.
+- **Events that were never recorded.** A change, a sign-in or the release of a value is committed
+  together with its entry or not at all. Records of refused attempts (a wrong password or code, a
+  locked account) are best effort: the refusal stands even if the record fails. Changes made
+  directly in the database are not events.
 - **Names shown next to an entry.** Email addresses, vault names and environment names are read
   from their own tables, which the chain does not cover. The IDs in the entry are covered.
 

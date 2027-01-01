@@ -17,7 +17,7 @@ interface ProtectedRouteProps {
 export const PageLoading = () => (
   <div className="min-h-dvh bg-background flex items-center justify-center">
     <div className="win-panel p-4 text-win-body" role="status">
-      Loading...
+      Loading…
     </div>
   </div>
 );

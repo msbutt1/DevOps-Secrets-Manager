@@ -3,7 +3,7 @@ import { Panel } from '@/components/win95';
 import { Shield, AlertTriangle } from 'lucide-react';
 import { useEffect } from 'react';
 
-const LAST_UPDATED = '30 December 2026';
+const LAST_UPDATED = '1 January 2027';
 const CONTACT = 'msbutt112004@gmail.com';
 
 const Section = ({
@@ -154,7 +154,8 @@ export const LegalPage = () => {
           <Section id="limits" title="What this does not provide">
             <ul className="list-disc pl-5 space-y-1">
               <li>
-                No single sign-on. Two-factor login is available, but it is up to you to turn it on.
+                No single sign-on. Two-factor login is off until you turn it on, or a team owner
+                requires it.
               </li>
               <li>No uptime guarantee. It runs on free hosting and may be slow, down or gone.</li>
               <li>
