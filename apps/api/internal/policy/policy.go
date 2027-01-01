@@ -90,12 +90,12 @@ func Session(ctx context.Context) uuid.UUID {
 
 // blockedCondition is true when the organization o blocks the member given as placeholder userArg
 // in the session given as placeholder sessionArg: it requires two-factor login and either the
-// member has none (an unconfirmed setup does not count) or the session has been revoked, as turning
+// member has none (an unconfirmed setup does not count) or the session has been revoked or has expired, as turning
 // two-factor login on does to every other session.
 func blockedCondition(userArg, sessionArg string) string {
 	return "(o.require_mfa AND NOT (EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = " + userArg +
 		" AND m.enabled_at IS NOT NULL) AND EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.token_family = " + sessionArg +
-		" AND s.user_id = " + userArg + " AND s.revoked_at IS NULL)))"
+		" AND s.user_id = " + userArg + " AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP)))"
 }
 
 // BlockedOrganizationsSQL selects the organization_id of every organization that blocks the user

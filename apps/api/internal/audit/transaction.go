@@ -87,7 +87,12 @@ func (s *auditService) CheckWritable(ctx context.Context) error {
 	// A real entry, so that whatever refuses inserts shows here too. It is rolled back, and is of the
 	// one kind that needs no actor, as there may be no account to name.
 	probe := newEntry(ctx, Event{Action: ActionAuditGapAccepted, TargetType: "audit_log"})
-	if err := s.repo.AppendTx(ctx, tx, probe); err != nil {
+	err = s.repo.AppendTx(ctx, tx, probe)
+	if err == nil {
+		// What would only refuse at commit has to refuse now, as there is none
+		_, err = tx.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`)
+	}
+	if err != nil {
 		s.logger.ErrorContext(ctx, "the audit log cannot be written", "error", err)
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

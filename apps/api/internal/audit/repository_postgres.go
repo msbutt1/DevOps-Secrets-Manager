@@ -169,16 +169,25 @@ func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, en
 		prevs[i], head = head, rowMAC(key, rows[i].fields)
 		sums[i] = head
 	}
-	if _, err := tx.Exec(ctx, `
+	// A row left unlinked, or a head left behind, must not be committed, so both updates are counted
+	sealed, err := tx.Exec(ctx, `
 		UPDATE audit_logs a SET prev_hash = u.prev_hash, hash = u.hash
 		FROM unnest($1::uuid[], $2::bytea[], $3::bytea[]) AS u(id, prev_hash, hash)
-		WHERE a.id = u.id`, ids, prevs, sums); err != nil {
+		WHERE a.id = u.id`, ids, prevs, sums)
+	if err != nil {
 		return err
 	}
+	if sealed.RowsAffected() != int64(len(entries)) {
+		return fmt.Errorf("sealed %d of %d audit entries", sealed.RowsAffected(), len(entries))
+	}
 	seq := chain.headSeq + int64(len(entries))
-	if _, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
-		seq, head, headMAC(key, seq, head)); err != nil {
+	moved, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
+		seq, head, headMAC(key, seq, head))
+	if err != nil {
 		return err
+	}
+	if moved.RowsAffected() != 1 {
+		return errors.New("the audit chain's head did not move")
 	}
 	for i, entry := range entries {
 		entry.ID, entry.Timestamp = ids[i], timestamps[i]

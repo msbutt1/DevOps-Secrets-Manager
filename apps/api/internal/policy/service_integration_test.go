@@ -82,6 +82,11 @@ func TestOrgMFAPolicy(t *testing.T) {
 	ctx = context.Background()
 	check(true)
 	ctx = live
+	// An expired session cannot be signed out, so it does not count either
+	insert(`UPDATE refresh_tokens SET expires_at = NOW() - INTERVAL '1 second' RETURNING id`)
+	check(true)
+	insert(`UPDATE refresh_tokens SET expires_at = NOW() + INTERVAL '1 hour' RETURNING id`)
+	check(false)
 	insert(`UPDATE refresh_tokens SET revoked_at = NOW() RETURNING id`)
 	check(true)
 	insert(`UPDATE organizations SET require_mfa = FALSE RETURNING id`)

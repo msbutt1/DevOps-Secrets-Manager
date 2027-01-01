@@ -65,9 +65,12 @@ func TestChangeKeepsNothingWithoutItsEntries(t *testing.T) {
 
 	// The second entry failing, and a failure only at commit, keep neither change nor entry
 	exec(t, pool, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`)
+	exec(t, pool, `CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
 	for _, trigger := range []string{
 		`CREATE TRIGGER refuse BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.action = 'user.logged_out') EXECUTE FUNCTION refuse()`,
 		`CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON audit_logs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`,
+		// Skips the sealing update without an error
+		`CREATE TRIGGER refuse BEFORE UPDATE ON audit_logs FOR EACH ROW WHEN (OLD.action = 'user.logged_out') EXECUTE FUNCTION skip()`,
 	} {
 		exec(t, pool, trigger)
 		if err := change(two...); !errors.Is(err, audit.ErrUnavailable) {
@@ -76,5 +79,11 @@ func TestChangeKeepsNothingWithoutItsEntries(t *testing.T) {
 		exec(t, pool, `DROP TRIGGER refuse ON audit_logs`)
 		count(1)
 		wantOK(t, verify(t, pool, keyring, nil), 2)
+	}
+
+	// The probe sees a refusal that would only come at commit
+	exec(t, pool, `CREATE CONSTRAINT TRIGGER refuse AFTER INSERT ON audit_logs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse()`)
+	if err := service.CheckWritable(ctx); !errors.Is(err, audit.ErrUnavailable) {
+		t.Fatalf("probe with a deferred refusal: %v", err)
 	}
 }
