@@ -45,7 +45,7 @@ func (h *StatsHandlers) HandleHealthMap(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}

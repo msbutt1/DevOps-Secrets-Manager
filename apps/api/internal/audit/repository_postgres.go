@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 )
 
 type postgresRepository struct {
@@ -214,6 +215,11 @@ func (r *postgresRepository) Query(ctx context.Context, filters QueryFilters) ([
 				JOIN user_organizations muo ON muo.organization_id = mv.organization_id AND muo.user_id = vm.user_id
 				WHERE vm.user_id = `+viewer+` AND vm.role IN ('owner', 'admin'))
 		)`)
+		// Nothing of an organization that blocks the viewer, their own actions there included.
+		// Older rows name only a vault or an environment; account events name none and stay.
+		conditions = append(conditions, `NOT COALESCE(COALESCE(a.organization_id, v.organization_id,
+			(SELECT ev.organization_id FROM vaults ev WHERE ev.id = e.vault_id))
+			IN (`+policy.BlockedOrganizationsSQL(viewer)+`), FALSE)`)
 	}
 	if filters.UserID != nil {
 		conditions = append(conditions, "a.user_id = "+arg(*filters.UserID))

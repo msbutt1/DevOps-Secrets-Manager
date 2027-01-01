@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
@@ -152,15 +153,17 @@ func (h *VaultHandlers) HandleCreateVault(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// If no organization_id provided, use user's first organization
 	orgID := req.OrganizationID
 	if orgID == uuid.Nil {
-		orgIDs, err := h.getUserOrganizations(r.Context(), claims.UserID)
-		if err != nil || len(orgIDs) == 0 {
+		orgID, err = h.defaultOrganization(r.Context(), claims.UserID)
+		if errors.Is(err, pgx.ErrNoRows) {
 			h.respondError(w, http.StatusBadRequest, "invalid_request", "No organization found for user")
 			return
 		}
-		orgID = orgIDs[0]
+		if err != nil {
+			h.handleVaultError(w, r, err)
+			return
+		}
 	}
 
 	// Organization owners, admins and developers may create vaults; the creator becomes the vault owner
@@ -227,7 +230,7 @@ func (h *VaultHandlers) HandleListVaults(w http.ResponseWriter, r *http.Request)
 		ORDER BY v.created_at DESC
 	`
 	orgFilter, ok := organizationFilter(w, r)
-	if !ok {
+	if !ok || refuseBlockedOrganization(w, r, h.policyService, h.logger, claims.UserID, orgFilter) {
 		return
 	}
 	rows, err := h.db.Query(r.Context(), query, claims.UserID, orgFilter)
@@ -378,24 +381,17 @@ func (h *VaultHandlers) HandleDeleteVault(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// getUserOrganizations returns all organization IDs the user belongs to
-func (h *VaultHandlers) getUserOrganizations(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
-	query := `SELECT organization_id FROM user_organizations WHERE user_id = $1`
-	rows, err := h.db.Query(ctx, query, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var orgIDs []uuid.UUID
-	for rows.Next() {
-		var orgID uuid.UUID
-		if err := rows.Scan(&orgID); err != nil {
-			return nil, err
-		}
-		orgIDs = append(orgIDs, orgID)
-	}
-	return orgIDs, rows.Err()
+// defaultOrganization is where a vault goes when the request names none: the caller's oldest
+// membership that does not block them, or failing that the oldest, for the refusal to name.
+func (h *VaultHandlers) defaultOrganization(ctx context.Context, userID uuid.UUID) (uuid.UUID, error) {
+	var orgID uuid.UUID
+	err := h.db.QueryRow(ctx, `
+		SELECT o.id FROM user_organizations uo
+		JOIN organizations o ON o.id = uo.organization_id AND o.deleted_at IS NULL
+		WHERE uo.user_id = $1
+		ORDER BY o.id IN (`+policy.BlockedOrganizationsSQL("$1")+`), uo.created_at, o.id
+		LIMIT 1`, userID).Scan(&orgID)
+	return orgID, err
 }
 
 // toVaultResponse converts a Vault domain model to VaultResponse DTO

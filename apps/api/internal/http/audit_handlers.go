@@ -2,12 +2,14 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
@@ -162,6 +164,11 @@ func (h *AuditHandlers) HandleQueryAuditLogs(w http.ResponseWriter, r *http.Requ
 	filters.Limit = limit
 	filters.Offset = (page - 1) * limit
 
+	// Blocked organizations are left out of every result; a request for one of them is refused
+	if h.refuseBlockedScope(w, r, claims.UserID, filters) {
+		return
+	}
+
 	entries, total, err := h.auditService.Query(r.Context(), filters)
 	if err != nil {
 		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to query audit logs")
@@ -180,6 +187,33 @@ func (h *AuditHandlers) HandleQueryAuditLogs(w http.ResponseWriter, r *http.Requ
 		Limit:   limit,
 		HasMore: filters.Offset+len(data) < total,
 	})
+}
+
+// refuseBlockedScope refuses a query for an organization that blocks the caller, or for a vault or
+// environment in one where they have a role, and reports whether it did.
+func (h *AuditHandlers) refuseBlockedScope(w http.ResponseWriter, r *http.Request, userID uuid.UUID, filters audit.QueryFilters) bool {
+	if refuseBlockedOrganization(w, r, h.policyService, h.logger, userID, filters.OrgID) {
+		return true
+	}
+	var vaultIDs []uuid.UUID
+	if filters.VaultID != nil {
+		vaultIDs = append(vaultIDs, *filters.VaultID)
+	}
+	if filters.EnvironmentID != nil {
+		var vaultID uuid.UUID
+		err := h.db.QueryRow(r.Context(), `SELECT vault_id FROM environments WHERE id = $1`, *filters.EnvironmentID).Scan(&vaultID)
+		if err == nil {
+			vaultIDs = append(vaultIDs, vaultID)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return refuseBlocked(w, r, h.logger, err)
+		}
+	}
+	for _, vaultID := range vaultIDs {
+		if _, err := h.policyService.VaultRole(r.Context(), userID, vaultID); refuseBlocked(w, r, h.logger, err) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseAuditTime accepts RFC 3339 timestamps or YYYY-MM-DD days (UTC). dayOnly reports the latter.

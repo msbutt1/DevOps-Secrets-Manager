@@ -14,19 +14,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/validate"
 )
 
 // accessibleVaultsCTE selects the IDs of live vaults user $1 can access, limited to organization
 // $2 when it is not NULL: vaults they are a
 // member of while still in the vault's organization, and every vault in organizations they own
-// or administer. It matches policy.EffectiveVaultRole.
-const accessibleVaultsCTE = `
+// or administer. It matches policy.EffectiveVaultRole. Organizations that block the user for lack
+// of two-factor login are left out, so no count, limit or page ever includes them.
+var accessibleVaultsCTE = `
 	accessible AS (
 		SELECT v.id, v.organization_id FROM vaults v
 		JOIN user_organizations uo ON uo.organization_id = v.organization_id AND uo.user_id = $1
 		WHERE v.deleted_at IS NULL
 		  AND ($2::uuid IS NULL OR v.organization_id = $2::uuid)
+		  AND v.organization_id NOT IN (` + policy.BlockedOrganizationsSQL("$1") + `)
 		  AND (uo.role IN ('owner', 'admin')
 		       OR EXISTS (SELECT 1 FROM vault_members vm WHERE vm.vault_id = v.id AND vm.user_id = $1))
 	)`
@@ -73,7 +76,7 @@ func (h *StatsHandlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -161,7 +164,7 @@ func (h *StatsHandlers) HandleAlerts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -252,6 +255,42 @@ func describeAlert(a Alert) (severity, message string) {
 		}
 		return "low", a.TargetName + " has not logged in for over 90 days"
 	}
+}
+
+// organizationScope is organizationFilter for a list that also refuses a member the named
+// organization blocks.
+func (h *StatsHandlers) organizationScope(w http.ResponseWriter, r *http.Request, userID uuid.UUID) (*uuid.UUID, bool) {
+	orgFilter, ok := organizationFilter(w, r)
+	if !ok || refuseBlockedOrganization(w, r, policy.NewPolicyService(h.db), h.logger, userID, orgFilter) {
+		return nil, false
+	}
+	return orgFilter, true
+}
+
+// refuseBlockedOrganization answers a request that names an organization the caller is a blocked
+// member of, and reports whether it did. Outsiders are not refused: they get an empty list.
+func refuseBlockedOrganization(w http.ResponseWriter, r *http.Request, ps policy.PolicyService, logger *slog.Logger, userID uuid.UUID, orgID *uuid.UUID) bool {
+	if orgID == nil {
+		return false
+	}
+	_, err := ps.GetUserRole(r.Context(), userID, *orgID)
+	return refuseBlocked(w, r, logger, err)
+}
+
+// refuseBlocked answers a role lookup that says the caller is blocked, or that failed, and reports
+// whether it did. Having no role is not a refusal here.
+func refuseBlocked(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) bool {
+	var blocked *policy.OrgMFARequiredError
+	switch {
+	case err == nil, errors.Is(err, policy.ErrNoRole), errors.Is(err, policy.ErrVaultNotFound):
+		return false
+	case errors.As(err, &blocked):
+		writeOrgMFARequired(w, blocked)
+	default:
+		logger.ErrorContext(r.Context(), "Failed to check permissions", slog.Any("error", err))
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to check permissions")
+	}
+	return true
 }
 
 // organizationFilter reads the optional organizationId (or organization_id) query parameter.
@@ -365,7 +404,7 @@ func (h *StatsHandlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "q is too long")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
