@@ -49,9 +49,12 @@ const TeamTwoFactorSetting = ({ org, enrolled }: { org: Organization; enrolled: 
   const needsEnrollment = !required && !enrolled;
   const disabled = needsEnrollment || update.isPending;
 
+  // Disabling the box while it saves drops focus in a browser, so put it back afterwards
   useLayoutEffect(() => {
-    if (update.isError) input.current?.focus();
-  }, [update.isError]);
+    if (update.isError || (update.isSuccess && document.activeElement === document.body)) {
+      input.current?.focus();
+    }
+  }, [update.isError, update.isSuccess]);
 
   const save = (requireMfa: boolean) => {
     setConfirming(false);
@@ -95,7 +98,7 @@ const TeamTwoFactorSetting = ({ org, enrolled }: { org: Organization; enrolled: 
           {needsEnrollment && (
             <p id={helpId} className="text-win-body">
               Turn on two-factor login for your own account first.{' '}
-              <Link to="/settings" className="text-info hover:underline">
+              <Link to="/settings" className="text-info underline">
                 Go to Settings
               </Link>
             </p>

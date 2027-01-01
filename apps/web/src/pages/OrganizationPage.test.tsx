@@ -142,9 +142,14 @@ it('confirms enabling, keeps the previous value on audit failure, and turns off 
   expect(await screen.findByText('Saving...')).toBeVisible();
   expect(checkbox).toBeDisabled();
   expect(checkbox).not.toBeChecked();
+  // jsdom keeps focus on a disabled control; a browser moves it to the body
+  const elsewhere = screen.getByRole('button', { name: 'Rename organization' });
+  elsewhere.focus();
+  elsewhere.blur();
   vi.mocked(orgsApi.list).mockResolvedValue([updated]);
   finishSaving(updated);
   await waitFor(() => expect(checkbox).toBeChecked());
+  await waitFor(() => expect(checkbox).toHaveFocus());
   expect(update).toHaveBeenNthCalledWith(2, 'org1', { requireMfa: true });
 
   fireEvent.click(checkbox);
