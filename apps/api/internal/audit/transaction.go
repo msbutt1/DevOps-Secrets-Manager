@@ -84,7 +84,10 @@ func (s *auditService) CheckWritable(ctx context.Context) error {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer rollback(ctx, tx)
-	if err := s.repo.AppendTx(ctx, tx); err != nil {
+	// A real entry, so that whatever refuses inserts shows here too. It is rolled back, and is of the
+	// one kind that needs no actor, as there may be no account to name.
+	probe := newEntry(ctx, Event{Action: ActionAuditGapAccepted, TargetType: "audit_log"})
+	if err := s.repo.AppendTx(ctx, tx, probe); err != nil {
 		s.logger.ErrorContext(ctx, "the audit log cannot be written", "error", err)
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

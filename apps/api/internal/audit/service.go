@@ -61,8 +61,8 @@ type AuditService interface {
 	// CommitWith is the last step of a transaction the caller began: it appends the events and
 	// commits, or rolls back. At least one event is required.
 	CommitWith(ctx context.Context, tx pgx.Tx, events ...Event) error
-	// CheckWritable locks the chain, checks its head and rolls back, for answers that must not
-	// differ between requests that write an entry and requests that do not.
+	// CheckWritable appends a probe entry and rolls it back, for answers that must not differ between
+	// requests that write an entry and requests that do not.
 	CheckWritable(ctx context.Context) error
 }
 

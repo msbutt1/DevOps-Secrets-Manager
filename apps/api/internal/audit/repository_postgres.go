@@ -54,8 +54,8 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 
 // AppendTx inserts entries as the last step of tx, for a change that must not happen without them.
 // The chain stays locked until tx ends, so commit straight away. The caller locks every vault the
-// entries name, with the other rows it changes, before this: see appendAlone. With no entries it
-// only locks the chain and checks that it can be extended. It never creates the chain.
+// entries name, with the other rows it changes, before this: see appendAlone. It never creates the
+// chain.
 func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entries ...*AuditEntry) error {
 	metadata := make([][]byte, len(entries))
 	var vaults []uuid.UUID
