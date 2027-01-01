@@ -1,5 +1,6 @@
 use crate::api::client::{CreateSecretRequest, UpdateSecretRequest};
 use crate::api::ApiClient;
+use crate::cli::resolve;
 use anyhow::{bail, Context, Result};
 
 /// What `set` may do with the key.
@@ -47,21 +48,11 @@ pub async fn execute(
 ) -> Result<()> {
     let (key_name, value) = parse_assignment(secret)?;
 
-    // Resolve vault name to ID
-    let vault_id = if let Some(v) = client.find_vault_by_name(vault).await? {
-        v.id
-    } else {
-        vault.to_string()
-    };
-
-    // Resolve environment name to ID
-    let env_obj = client
-        .find_environment_by_name(&vault_id, env_name)
-        .await?
-        .context(format!(
-            "Environment '{}' not found in vault '{}'",
-            env_name, vault
-        ))?;
+    let env_obj = resolve::with_vault_id(client, vault, |id| async move {
+        client.find_environment_by_name(&id, env_name).await
+    })
+    .await?
+    .with_context(|| format!("Environment '{env_name}' not found in vault '{vault}'"))?;
 
     let existing = client
         .list_secrets(&env_obj.id)

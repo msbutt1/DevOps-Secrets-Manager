@@ -4,17 +4,11 @@ use crate::utils::{print_json, OutputFormat, TablePrinter};
 use anyhow::{Context, Result};
 
 pub async fn list(client: &ApiClient, vault: &str, output: OutputFormat) -> Result<()> {
-    // Try to find vault by name first, then use as ID
-    let vault_id = if let Some(v) = client.find_vault_by_name(vault).await? {
-        v.id
-    } else {
-        vault.to_string()
-    };
-
-    let environments = client
-        .list_environments(&vault_id)
-        .await
-        .context(format!("Failed to list environments for vault '{}'", vault))?;
+    let environments = resolve::with_vault_id(client, vault, |id| async move {
+        client.list_environments(&id).await
+    })
+    .await
+    .with_context(|| format!("Failed to list environments for vault '{vault}'"))?;
 
     if output == OutputFormat::Json {
         return print_json(&environments);

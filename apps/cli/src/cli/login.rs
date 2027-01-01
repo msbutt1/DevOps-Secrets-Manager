@@ -1,4 +1,3 @@
-use crate::api::client::ApiError;
 use crate::api::ApiClient;
 use crate::config::{Settings, TokenStore};
 use anyhow::Result;
@@ -36,7 +35,7 @@ pub async fn execute(
 
     // The first attempt never carries a code: the API says when one is needed
     let tokens = match client.login(&email, &password, None).await {
-        Err(ApiError::MfaRequired(_)) => {
+        Err(error) if error.is_mfa_challenge() => {
             let code = second_factor(code_arg)?;
             client.login(&email, &password, Some(&code)).await?
         }

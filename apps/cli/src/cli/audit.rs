@@ -1,4 +1,5 @@
 use crate::api::ApiClient;
+use crate::cli::resolve;
 use crate::utils::{print_json, OutputFormat, TablePrinter};
 use anyhow::{bail, Result};
 use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, TimeZone, Utc};
@@ -14,22 +15,16 @@ pub async fn execute(
         .transpose()?
         .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true));
 
-    // Resolve vault name to ID if provided
-    let vault_id = if let Some(v) = vault {
-        Some(
-            if let Some(vault_obj) = client.find_vault_by_name(v).await? {
-                vault_obj.id
-            } else {
-                v.to_string()
-            },
-        )
-    } else {
-        None
+    let page = match vault {
+        Some(vault) => {
+            let start_date = start_date.as_deref();
+            resolve::with_vault_id(client, vault, |id| async move {
+                client.get_audit_logs(Some(&id), start_date).await
+            })
+            .await?
+        }
+        None => client.get_audit_logs(None, start_date.as_deref()).await?,
     };
-
-    let page = client
-        .get_audit_logs(vault_id.as_deref(), start_date.as_deref())
-        .await?;
     let logs = page.data;
 
     if output == OutputFormat::Json {

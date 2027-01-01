@@ -1,9 +1,13 @@
 use crate::api::ApiClient;
+use crate::cli::resolve;
 use crate::utils::{print_json, OutputFormat, TablePrinter};
 use anyhow::{Context, Result};
 
 pub async fn list(client: &ApiClient, output: OutputFormat) -> Result<()> {
     let vaults = client.list_vaults().await?;
+    if vaults.is_empty() {
+        resolve::check_blocked_teams(client).await?;
+    }
     if output == OutputFormat::Json {
         return print_json(&vaults);
     }

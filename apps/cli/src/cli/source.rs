@@ -41,7 +41,7 @@ pub async fn load(
         let data = client
             .token_secrets(token.trim())
             .await
-            .context("Service token authentication failed")?;
+            .context("Could not load secrets with the service token")?;
         check_scope("vault", vault, &data.vault_name)?;
         check_scope("environment", env, &data.environment_name)?;
         let expiries = data
