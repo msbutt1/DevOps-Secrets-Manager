@@ -109,7 +109,7 @@ func (r *verificationTokenRepository) GetByTokenHash(ctx context.Context, tokenH
 	return &token, nil
 }
 
-// MarkAsUsed marks a verification token as used
+// InvalidateForUser marks all of the user's unused tokens as used
 func (r *verificationTokenRepository) InvalidateForUser(ctx context.Context, userID uuid.UUID) error {
 	if _, err := r.pool.Exec(ctx, `UPDATE email_verification_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`, userID); err != nil {
 		return fmt.Errorf("failed to invalidate verification tokens: %w", err)
@@ -117,11 +117,12 @@ func (r *verificationTokenRepository) InvalidateForUser(ctx context.Context, use
 	return nil
 }
 
+// MarkAsUsed marks an unused token as used; for any other it returns ErrTokenNotFound
 func (r *verificationTokenRepository) MarkAsUsed(ctx context.Context, id uuid.UUID) error {
 	query := `
 		UPDATE email_verification_tokens
 		SET used_at = NOW()
-		WHERE id = $1
+		WHERE id = $1 AND used_at IS NULL
 	`
 
 	result, err := r.pool.Exec(ctx, query, id)

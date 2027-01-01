@@ -159,15 +159,18 @@ func (h *AuthHandlers) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := req.RefreshToken
-	if cookieToken, ok := h.cookie.read(r); ok {
-		// Always drop the cookie, even if the token turns out to be unknown
-		h.cookie.clear(w)
-		if token == "" {
-			token = cookieToken
-		}
+	cookieToken, hasCookie := h.cookie.read(r)
+	if token == "" {
+		token = cookieToken
 	}
 
-	if err := h.authService.Logout(r.Context(), token); err != nil {
+	err := h.authService.Logout(r.Context(), token)
+	// The cookie is dropped only once the session is over, or if the token is unknown. After any
+	// other failure the session still works, so the browser keeps it.
+	if hasCookie && (err == nil || errors.Is(err, auth.ErrInvalidToken)) {
+		h.cookie.clear(w)
+	}
+	if err != nil {
 		h.handleAuthError(w, r, err)
 		return
 	}
@@ -497,6 +500,9 @@ func (h *AuthHandlers) HandleRevokeOtherSessions(w http.ResponseWriter, r *http.
 
 // handleAuthError maps auth service errors to appropriate HTTP responses
 func (h *AuthHandlers) handleAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeTxError(w, err) {
+		return
+	}
 	var locked *auth.LockedError
 	switch {
 	case errors.As(err, &locked):

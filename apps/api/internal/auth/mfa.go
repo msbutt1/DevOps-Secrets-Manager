@@ -48,8 +48,10 @@ func MFASecretContext(userID uuid.UUID) []byte {
 
 // guarded runs check in a transaction holding the user's row lock. A user's password and code
 // checks therefore happen one at a time, so parallel requests cannot make more guesses than the
-// lockout allows. check is given the account as it is once the lock is held. A wrong password or code returned by check is counted and audited.
-func (s *authService) guarded(ctx context.Context, user *users.User, operation string, check func(tx pgx.Tx, current *users.User) error) error {
+// lockout allows. check is given the account as it is once the lock is held, and returns the events
+// that are committed with what it did. A wrong password or code returned by check is counted, and
+// then recorded as far as the audit log allows.
+func (s *authService) guarded(ctx context.Context, user *users.User, operation string, check func(tx pgx.Tx, current *users.User) ([]audit.Event, error)) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -64,7 +66,7 @@ func (s *authService) guarded(ctx context.Context, user *users.User, operation s
 		return &LockedError{Until: *until}
 	}
 
-	checkErr := check(tx, current)
+	events, checkErr := check(tx, current)
 	var reason string
 	switch {
 	case errors.Is(checkErr, ErrInvalidMFACode):
@@ -74,7 +76,7 @@ func (s *authService) guarded(ctx context.Context, user *users.User, operation s
 	case checkErr != nil:
 		return checkErr
 	default:
-		return tx.Commit(ctx)
+		return s.auditService.CommitWith(ctx, tx, events...)
 	}
 
 	attempts, lockedUntil, err := s.userRepo.WithTx(tx).RecordLoginFailure(ctx, user.ID)
@@ -107,20 +109,19 @@ func userEvent(user *users.User, action string, metadata map[string]interface{})
 	}
 }
 
-// recordUser audits something that has already happened; failures are logged by the audit service.
-// Changes to two-factor login use RecordTx instead, so that none can happen without its entry.
+// recordUser records a refusal, best effort. Everything that changes something commits its entry
+// with the change instead.
 func (s *authService) recordUser(ctx context.Context, user *users.User, action string, metadata map[string]interface{}) {
 	_ = s.auditService.Record(ctx, userEvent(user, action, metadata))
 }
 
-// recordRecoveryUsed audits the use of a recovery code, as the last step of the transaction that
-// used it up.
-func (s *authService) recordRecoveryUsed(ctx context.Context, tx pgx.Tx, user *users.User) error {
+// recoveryUsedEvent describes the use of a recovery code, in the transaction that used it up.
+func recoveryUsedEvent(ctx context.Context, tx pgx.Tx, user *users.User) (audit.Event, error) {
 	var remaining int
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, user.ID).Scan(&remaining); err != nil {
-		return err
+		return audit.Event{}, err
 	}
-	return s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFARecoveryUsed, map[string]interface{}{"codes_remaining": remaining}))
+	return userEvent(user, audit.ActionMFARecoveryUsed, map[string]interface{}{"codes_remaining": remaining}), nil
 }
 
 func mfaEnabled(ctx context.Context, db interface {
@@ -233,7 +234,7 @@ func (s *authService) replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, userI
 }
 
 // withPassword runs a two-factor change: guarded, and only for the right current password.
-func (s *authService) withPassword(ctx context.Context, userID uuid.UUID, password, operation string, change func(tx pgx.Tx, user *users.User) error) (*users.User, error) {
+func (s *authService) withPassword(ctx context.Context, userID uuid.UUID, password, operation string, change func(tx pgx.Tx, user *users.User) ([]audit.Event, error)) (*users.User, error) {
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if errors.Is(err, users.ErrNotFound) {
 		return nil, ErrUserNotFound
@@ -241,9 +242,9 @@ func (s *authService) withPassword(ctx context.Context, userID uuid.UUID, passwo
 	if err != nil {
 		return nil, err
 	}
-	return user, s.guarded(ctx, user, operation, func(tx pgx.Tx, current *users.User) error {
+	return user, s.guarded(ctx, user, operation, func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
 		if crypto.VerifyPassword(password, current.PasswordHash) != nil {
-			return ErrInvalidCurrentPassword
+			return nil, ErrInvalidCurrentPassword
 		}
 		return change(tx, current)
 	})
@@ -252,14 +253,14 @@ func (s *authService) withPassword(ctx context.Context, userID uuid.UUID, passwo
 // SetupMFA stores a new pending secret. Two-factor login stays off until EnableMFA confirms it.
 func (s *authService) SetupMFA(ctx context.Context, userID uuid.UUID, password string) (*MFASetup, error) {
 	var setup *MFASetup
-	_, err := s.withPassword(ctx, userID, password, "mfa_setup", func(tx pgx.Tx, user *users.User) error {
+	_, err := s.withPassword(ctx, userID, password, "mfa_setup", func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
 		secret, err := totp.GenerateSecret()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sealed, version, err := s.keyring.Seal(secret, MFASecretContext(userID))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		result, err := tx.Exec(ctx, `
 			INSERT INTO user_mfa (user_id, encrypted_secret, kek_version) VALUES ($1, $2, $3)
@@ -269,13 +270,13 @@ func (s *authService) SetupMFA(ctx context.Context, userID uuid.UUID, password s
 			WHERE user_mfa.enabled_at IS NULL
 		`, userID, sealed, version)
 		if err != nil {
-			return fmt.Errorf("store two-factor secret: %w", err)
+			return nil, fmt.Errorf("store two-factor secret: %w", err)
 		}
 		if result.RowsAffected() == 0 {
-			return ErrMFAAlreadyEnabled
+			return nil, ErrMFAAlreadyEnabled
 		}
 		setup = &MFASetup{Secret: totp.Encode(secret), OTPAuthURI: totp.URI(mfaIssuer, user.Email, secret)}
-		return nil
+		return []audit.Event{userEvent(user, audit.ActionMFASetupStarted, nil)}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -294,27 +295,27 @@ func (s *authService) EnableMFA(ctx context.Context, userID, currentSession uuid
 		return nil, err
 	}
 	var codes []string
-	err = s.guarded(ctx, user, "mfa_enable", func(tx pgx.Tx, _ *users.User) error {
+	err = s.guarded(ctx, user, "mfa_enable", func(tx pgx.Tx, _ *users.User) ([]audit.Event, error) {
 		step, enabled, err := s.matchSecret(ctx, tx, userID, normalizeCode(code))
 		if enabled {
-			return ErrMFAAlreadyEnabled
+			return nil, ErrMFAAlreadyEnabled
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE user_mfa SET enabled_at = NOW(), last_used_step = $2 WHERE user_id = $1`, userID, step); err != nil {
-			return fmt.Errorf("enable two-factor: %w", err)
+			return nil, fmt.Errorf("enable two-factor: %w", err)
 		}
 		if codes, err = s.replaceRecoveryCodes(ctx, tx, userID); err != nil {
-			return err
+			return nil, err
 		}
 		// Sessions opened with the password alone must not outlive the change
 		result, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND token_family <> $2 AND revoked_at IS NULL`, userID, currentSession)
 		if err != nil {
-			return fmt.Errorf("sign out other sessions: %w", err)
+			return nil, fmt.Errorf("sign out other sessions: %w", err)
 		}
-		return s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFAEnabled,
-			map[string]interface{}{"refresh_tokens_revoked": result.RowsAffected()}))
+		return []audit.Event{userEvent(user, audit.ActionMFAEnabled,
+			map[string]interface{}{"refresh_tokens_revoked": result.RowsAffected()})}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -324,26 +325,25 @@ func (s *authService) EnableMFA(ctx context.Context, userID, currentSession uuid
 
 // DisableMFA turns two-factor login off with the password and an authenticator or recovery code.
 func (s *authService) DisableMFA(ctx context.Context, userID uuid.UUID, password, code string) error {
-	_, err := s.withPassword(ctx, userID, password, "mfa_disable", func(tx pgx.Tx, user *users.User) error {
+	_, err := s.withPassword(ctx, userID, password, "mfa_disable", func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
 		if err := requireEnabled(ctx, tx, userID); err != nil {
-			return err
+			return nil, err
 		}
 		recovery, err := s.useCode(ctx, tx, userID, code)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM user_mfa WHERE user_id = $1`, userID); err != nil {
-			return fmt.Errorf("disable two-factor: %w", err)
+			return nil, fmt.Errorf("disable two-factor: %w", err)
 		}
 		if err := s.userRepo.WithTx(tx).ResetLoginFailures(ctx, userID); err != nil {
-			return err
+			return nil, err
 		}
+		events := []audit.Event{userEvent(user, audit.ActionMFADisabled, nil)}
 		if recovery {
-			if err := s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFARecoveryUsed, nil)); err != nil {
-				return err
-			}
+			events = append(events, userEvent(user, audit.ActionMFARecoveryUsed, nil))
 		}
-		return s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFADisabled, nil))
+		return events, nil
 	})
 	return err
 }
@@ -352,21 +352,21 @@ func (s *authService) DisableMFA(ctx context.Context, userID uuid.UUID, password
 // recovery code, so one leaked recovery code cannot be turned into ten.
 func (s *authService) ReplaceRecoveryCodes(ctx context.Context, userID uuid.UUID, password, code string) ([]string, error) {
 	var codes []string
-	_, err := s.withPassword(ctx, userID, password, "mfa_recovery_codes", func(tx pgx.Tx, user *users.User) error {
+	_, err := s.withPassword(ctx, userID, password, "mfa_recovery_codes", func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
 		if err := requireEnabled(ctx, tx, userID); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.useTOTP(ctx, tx, userID, normalizeCode(code)); err != nil {
-			return err
+			return nil, err
 		}
 		var err error
 		if codes, err = s.replaceRecoveryCodes(ctx, tx, userID); err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.userRepo.WithTx(tx).ResetLoginFailures(ctx, userID); err != nil {
-			return err
+			return nil, err
 		}
-		return s.auditService.RecordTx(ctx, tx, userEvent(user, audit.ActionMFARecoveryCodesReplaced, nil))
+		return []audit.Event{userEvent(user, audit.ActionMFARecoveryCodesReplaced, nil)}, nil
 	})
 	if err != nil {
 		return nil, err
@@ -417,15 +417,16 @@ func DisableMFAByOperator(ctx context.Context, pool *pgxpool.Pool, auditService 
 	if _, err := tx.Exec(ctx, `UPDATE users SET failed_login_attempts = 0, login_locked_until = NULL WHERE id = $1`, userID); err != nil {
 		return err
 	}
-	if err := auditService.RecordTx(ctx, tx, audit.Event{
+	err = auditService.CommitWith(ctx, tx, audit.Event{
 		UserID:     userID,
 		Action:     audit.ActionMFADisabled,
 		TargetType: "user",
 		TargetID:   &userID,
 		TargetName: address,
 		Metadata:   map[string]interface{}{"by": "operator"},
-	}); err != nil {
+	})
+	if errors.Is(err, audit.ErrUnavailable) {
 		return fmt.Errorf("nothing was changed, because the audit entry could not be written: %w", err)
 	}
-	return tx.Commit(ctx)
+	return err
 }

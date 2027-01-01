@@ -93,9 +93,6 @@ type InviteService interface {
 	// ClaimForNewUser runs inside the registration transaction: it checks the invitation is open
 	// and addressed to email, adds the new user to the organization and marks it accepted.
 	ClaimForNewUser(ctx context.Context, tx storage.Querier, token, email string, userID uuid.UUID) (*Invite, error)
-	// RecordAccepted audits an invitation claimed during registration, after the transaction commits.
-	// New code appends AcceptedEvent inside the transaction instead.
-	RecordAccepted(ctx context.Context, invite *Invite, userID uuid.UUID)
 }
 
 type inviteService struct {
@@ -280,10 +277,6 @@ func AcceptedEvent(inv *Invite, userID uuid.UUID) audit.Event {
 		TargetType: "invite", TargetID: &inv.ID, TargetName: inv.Email,
 		OrganizationID: &inv.OrganizationID, Metadata: map[string]interface{}{"role": inv.Role},
 	}
-}
-
-func (s *inviteService) RecordAccepted(ctx context.Context, inv *Invite, userID uuid.UUID) {
-	_ = s.audit.Record(ctx, AcceptedEvent(inv, userID))
 }
 
 func (s *inviteService) Accept(ctx context.Context, callerID uuid.UUID, token string) (*Organization, error) {

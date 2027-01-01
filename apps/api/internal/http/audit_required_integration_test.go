@@ -1,0 +1,108 @@
+package http_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/apitest"
+)
+
+// breakAudit damages the chain head, so that nothing can be appended until repair is called.
+func breakAudit(t *testing.T, api *apitest.Server) (repair func()) {
+	t.Helper()
+	var head []byte
+	if err := api.Pool.QueryRow(context.Background(), `SELECT head_mac FROM audit_chain`).Scan(&head); err != nil {
+		t.Fatal(err)
+	}
+	set := func(query string, args ...any) {
+		t.Helper()
+		if _, err := api.Pool.Exec(context.Background(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`UPDATE audit_chain SET head_mac = sha256('x')`)
+	return func() { set(`UPDATE audit_chain SET head_mac = $1`, head) }
+}
+
+// rowsOf returns the whole content of the tables, to show that a refused change left them alone.
+func rowsOf(t *testing.T, api *apitest.Server, tables ...string) string {
+	t.Helper()
+	var all string
+	for _, table := range tables {
+		var content string
+		if err := api.Pool.QueryRow(context.Background(), `SELECT COALESCE(string_agg(r::text, E'\n' ORDER BY r::text), '') FROM `+table+` r`).Scan(&content); err != nil {
+			t.Fatal(err)
+		}
+		all += table + ":\n" + content + "\n"
+	}
+	return all
+}
+
+// unrecorded sends a request while the log is broken, and checks that it is refused with nothing
+// changed, nothing released and no mail sent.
+func unrecorded(t *testing.T, api *apitest.Server, tables []string, method, path, token string, body any) {
+	t.Helper()
+	before := rowsOf(t, api, append(tables, "audit_logs")...)
+	fields, _ := body.(map[string]string)
+	mail := api.Email.Count(fields["email"])
+	repair := breakAudit(t, api)
+	defer repair()
+	resp := api.MustDo(http.StatusServiceUnavailable, method, path, token, body)
+	var answer map[string]any
+	resp.Decode(t, &answer)
+	if answer["error"] != "audit_unavailable" || len(answer) != 2 || resp.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("%s %s: %s %v", method, path, resp.Body, resp.Header)
+	}
+	if after := rowsOf(t, api, append(tables, "audit_logs")...); after != before {
+		t.Fatalf("%s %s changed the database:\n%s\nwas:\n%s", method, path, after, before)
+	}
+	if api.Email.Count(fields["email"]) != mail {
+		t.Fatalf("%s %s sent mail", method, path)
+	}
+}
+
+func TestAuthAtomicNeedsTheAuditEntry(t *testing.T) {
+	api := apitest.New(t)
+	user := api.CreateUser("Ada Atomic")
+	accounts := []string{"users", "organizations", "user_organizations", "refresh_tokens", "user_sessions",
+		"email_verification_tokens", "password_reset_tokens", "user_mfa"}
+	credentials := map[string]string{"email": user.Email, "password": apitest.TestPassword}
+	var session struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	api.MustDo(http.StatusOK, "POST", "/auth/login", "", credentials).Decode(t, &session)
+	refresh := map[string]string{"refresh_token": session.RefreshToken}
+	newcomer := map[string]string{"email": "new@example.test", "password": apitest.TestPassword, "name": "New"}
+
+	for _, c := range []struct {
+		method, path, token string
+		body                any
+	}{
+		{"POST", "/auth/register", "", newcomer},
+		{"POST", "/auth/login", "", credentials},
+		{"POST", "/auth/refresh", "", refresh},
+		{"POST", "/auth/logout", "", refresh},
+		{"POST", "/auth/sessions/revoke-others", user.Token, nil},
+		{"POST", "/auth/change-password", user.Token, map[string]string{"current_password": apitest.TestPassword, "new_password": apitest.TestPassword + "-2"}},
+		{"POST", "/auth/forgot-password", "", map[string]string{"email": user.Email}},
+		{"POST", "/auth/forgot-password", "", map[string]string{"email": "nobody@example.test"}},
+		{"POST", "/auth/resend-verification", "", map[string]string{"email": user.Email}},
+		{"POST", "/auth/resend-verification", "", map[string]string{"email": "nobody@example.test"}},
+		{"POST", "/auth/mfa/setup", user.Token, map[string]string{"password": apitest.TestPassword}},
+	} {
+		unrecorded(t, api, accounts, c.method, c.path, c.token, c.body)
+	}
+	// A wrong password is still refused and counted
+	repair := breakAudit(t, api)
+	api.MustDo(http.StatusUnauthorized, "POST", "/auth/login", "", map[string]string{"email": user.Email, "password": "wrong-password"})
+	repair()
+
+	// The session survived, and ends once; a second logout has nothing left to record
+	api.MustDo(http.StatusNoContent, "POST", "/auth/logout", "", refresh)
+	api.MustDo(http.StatusNoContent, "POST", "/auth/logout", "", refresh)
+	var logouts int
+	if err := api.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM audit_logs WHERE action = 'user.logged_out'`).Scan(&logouts); err != nil || logouts != 1 {
+		t.Fatalf("%d logout entries, %v", logouts, err)
+	}
+}

@@ -198,13 +198,13 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	enrolled, pending := enrol(t, api, "Audrey Audited"), api.CreateUser("Penny Pending")
 	secret := setupMFA(t, api, pending)
 	code := enrolled.code(t)
-	enrolled.exec(t, `UPDATE audit_chain SET head_mac = sha256('x')`) // nothing can be appended now
+	repair := breakAudit(t, api) // nothing can be appended now
 
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/enable", pending.Token,
+	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/enable", pending.Token,
 		map[string]string{"code": totp.Code(secret, totp.Step(time.Now()))})
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
+	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/disable", enrolled.Token,
+	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/disable", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
 
 	var on []uuid.UUID
@@ -217,7 +217,7 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	}
 	// A recovery code is not used up, and starts no session, without its entry either
 	before := liveSessions(t, api, enrolled.ID)
-	enrolled.mustLogin(t, http.StatusInternalServerError, "internal_error", enrolled.codes[0])
+	enrolled.mustLogin(t, http.StatusServiceUnavailable, "audit_unavailable", enrolled.codes[0])
 	var used int
 	if err := api.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mfa_recovery_codes WHERE used_at IS NOT NULL`).Scan(&used); err != nil || used != 0 {
 		t.Fatalf("%d recovery codes used up, %v", used, err)
@@ -225,6 +225,7 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	if n := liveSessions(t, api, enrolled.ID); n != before {
 		t.Fatalf("%d sessions, had %d", n, before)
 	}
+	repair()
 	enrolled.mustLogin(t, http.StatusOK, "", enrolled.code(t))
 }
 

@@ -191,17 +191,17 @@ func (s *authService) Login(ctx context.Context, email, password, code string) (
 
 	// A locked account is refused before the password is checked, so guessing gains nothing
 	if user.LoginLockedUntil != nil && user.LoginLockedUntil.After(time.Now()) {
-		s.recordLogin(ctx, user, audit.ActionLoginFailure, "locked")
+		s.recordLoginFailure(ctx, user, "locked")
 		return nil, &LockedError{Until: *user.LoginLockedUntil}
 	}
 
 	// Verify password
 	if err := crypto.VerifyPassword(password, user.PasswordHash); err != nil {
-		s.recordLogin(ctx, user, audit.ActionLoginFailure, "invalid_password")
 		attempts, lockedUntil, lockErr := s.userRepo.RecordLoginFailure(ctx, user.ID)
 		if lockErr != nil {
 			return nil, lockErr
 		}
+		s.recordLoginFailure(ctx, user, "invalid_password")
 		if lockedUntil != nil {
 			s.recordLockout(ctx, user, attempts, *lockedUntil)
 		}
@@ -212,47 +212,52 @@ func (s *authService) Login(ctx context.Context, email, password, code string) (
 	// two-factor login or changing the password takes the same lock, so neither can slip in
 	// between a check here and the session that it leads to.
 	var response *AuthResponse
-	err = s.guarded(ctx, user, "", func(tx pgx.Tx, current *users.User) error {
+	err = s.guarded(ctx, user, "", func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
 		if current.PasswordHash != user.PasswordHash {
-			return ErrInvalidCredentials
+			return nil, ErrInvalidCredentials
 		}
 		// The failure count is cleared only once every factor has been accepted. Clearing it after
 		// the password alone would let someone holding the password guess codes without a lockout.
 		mfa, err := mfaEnabled(ctx, tx, user.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var recovery bool
 		if mfa {
 			if strings.TrimSpace(code) == "" {
-				return ErrMFARequired
+				return nil, ErrMFARequired
 			}
 			if recovery, err = s.useCode(ctx, tx, user.ID, code); err != nil {
-				return err
+				return nil, err
 			}
+		}
+		// A refusal: rolling back leaves the failure count and the code as they were
+		if !current.EmailVerified {
+			return nil, ErrEmailNotVerified
 		}
 		if err := s.userRepo.WithTx(tx).ResetLoginFailures(ctx, user.ID); err != nil {
-			return err
+			return nil, err
 		}
-		if current.EmailVerified {
-			// Each login starts a session: a family of refresh tokens that rotate on use
-			if response, err = s.issueTokens(ctx, tx, current, uuid.New()); err != nil {
-				return err
-			}
+		// Each login starts a session: a family of refresh tokens that rotate on use
+		if response, err = s.issueTokens(ctx, tx, current, uuid.New()); err != nil {
+			return nil, err
 		}
+		events := []audit.Event{userEvent(current, audit.ActionLoginSuccess, nil)}
 		if recovery {
-			return s.recordRecoveryUsed(ctx, tx, current)
+			used, err := recoveryUsedEvent(ctx, tx, current)
+			if err != nil {
+				return nil, err
+			}
+			events = append(events, used)
 		}
-		return nil
+		return events, nil
 	})
+	if errors.Is(err, ErrEmailNotVerified) {
+		s.recordLoginFailure(ctx, user, "email_not_verified")
+	}
 	if err != nil {
 		return nil, err
 	}
-	if response == nil {
-		s.recordLogin(ctx, user, audit.ActionLoginFailure, "email_not_verified")
-		return nil, ErrEmailNotVerified
-	}
-	s.recordLogin(ctx, user, audit.ActionLoginSuccess, "")
 	return response, nil
 }
 
@@ -310,21 +315,16 @@ func (s *authService) lockUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 	return user, err
 }
 
-// withUser runs fn in a transaction that holds the user's row lock.
-func (s *authService) withUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx, user *users.User) error) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	user, err := s.lockUser(ctx, tx, userID)
-	if err != nil {
-		return err
-	}
-	if err := fn(tx, user); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+// withUser runs fn in a transaction that holds the user's row lock, and commits it together with
+// the events fn returns. Without events nothing is kept.
+func (s *authService) withUser(ctx context.Context, userID uuid.UUID, fn func(tx pgx.Tx, user *users.User) ([]audit.Event, error)) error {
+	return s.auditService.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		user, err := s.lockUser(ctx, tx, userID)
+		if err != nil {
+			return nil, err
+		}
+		return fn(tx, user)
+	})
 }
 
 // Refresh validates a refresh token and issues new access and refresh tokens
@@ -344,21 +344,23 @@ func (s *authService) Refresh(ctx context.Context, refreshToken string) (*AuthRe
 	}
 
 	var response *AuthResponse
-	err = s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, user *users.User) error {
+	err = s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
 		// Waiting for the lock takes time
 		if time.Now().After(storedToken.ExpiresAt) {
-			return ErrTokenExpired
+			return nil, ErrTokenExpired
 		}
 		// Of requests that share a token, only one gets to replace it
 		err := s.refreshTokenRepo.WithTx(tx).RevokeByID(ctx, storedToken.ID)
 		if errors.Is(err, tokens.ErrTokenNotFound) {
-			return ErrTokenRevoked
+			return nil, ErrTokenRevoked
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		response, err = s.issueTokens(ctx, tx, user, storedToken.TokenFamily)
-		return err
+		if response, err = s.issueTokens(ctx, tx, user, storedToken.TokenFamily); err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(user, audit.ActionSessionRefreshed, nil)}, nil
 	})
 	if errors.Is(err, ErrUserNotFound) {
 		return nil, ErrInvalidToken
@@ -384,8 +386,12 @@ func (s *authService) Logout(ctx context.Context, refreshToken string) error {
 	}
 
 	// The whole session ends, including a token another tab has just been given
-	return s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, _ *users.User) error {
-		return s.refreshTokenRepo.WithTx(tx).RevokeAllByTokenFamily(ctx, storedToken.TokenFamily)
+	return s.withUser(ctx, storedToken.UserID, func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
+		ended, err := s.refreshTokenRepo.WithTx(tx).RevokeSession(ctx, user.ID, storedToken.TokenFamily)
+		if err != nil || !ended { // already over: nothing to do and nothing to record
+			return nil, err
+		}
+		return []audit.Event{userEvent(user, audit.ActionLoggedOut, nil)}, nil
 	})
 }
 
@@ -414,20 +420,10 @@ func (s *authService) Me(ctx context.Context, userID uuid.UUID) (*UserProfile, e
 	}, nil
 }
 
-// recordLogin writes a login audit event for a known account; failures are logged by the audit service.
-func (s *authService) recordLogin(ctx context.Context, user *users.User, action, reason string) {
-	var metadata map[string]interface{}
-	if reason != "" {
-		metadata = map[string]interface{}{"reason": reason}
-	}
-	_ = s.auditService.Record(ctx, audit.Event{
-		UserID:     user.ID,
-		Action:     action,
-		TargetType: "user",
-		TargetID:   &user.ID,
-		TargetName: user.Email,
-		Metadata:   metadata,
-	})
+// recordLoginFailure records a refused login for a known account. The refusal does not depend on
+// it; failures are logged by the audit service.
+func (s *authService) recordLoginFailure(ctx context.Context, user *users.User, reason string) {
+	s.recordUser(ctx, user, audit.ActionLoginFailure, map[string]interface{}{"reason": reason})
 }
 
 // recordLockout audits the start of a login lock.
@@ -447,48 +443,35 @@ func (s *authService) Sessions(ctx context.Context, userID uuid.UUID) ([]tokens.
 }
 
 func (s *authService) RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error {
-	var revoked bool
-	err := s.withUser(ctx, userID, func(tx pgx.Tx, _ *users.User) (err error) {
-		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeSession(ctx, userID, sessionID)
-		return err
+	return s.withUser(ctx, userID, func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
+		revoked, err := s.refreshTokenRepo.WithTx(tx).RevokeSession(ctx, userID, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if !revoked {
+			return nil, ErrSessionNotFound
+		}
+		return []audit.Event{sessionsRevokedEvent(user, 1, "one")}, nil
 	})
-	if err != nil {
-		return err
-	}
-	if !revoked {
-		return ErrSessionNotFound
-	}
-	s.recordSessionsRevoked(ctx, userID, 1, "one")
-	return nil
 }
 
 func (s *authService) RevokeOtherSessions(ctx context.Context, userID, currentSession uuid.UUID) (int64, error) {
 	var revoked int64
-	err := s.withUser(ctx, userID, func(tx pgx.Tx, _ *users.User) (err error) {
+	err := s.withUser(ctx, userID, func(tx pgx.Tx, user *users.User) (_ []audit.Event, err error) {
 		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
-		return err
+		if err != nil {
+			return nil, err
+		}
+		return []audit.Event{sessionsRevokedEvent(user, revoked, "others")}, nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	s.recordSessionsRevoked(ctx, userID, revoked, "others")
 	return revoked, nil
 }
 
-func (s *authService) recordSessionsRevoked(ctx context.Context, userID uuid.UUID, count int64, scope string) {
-	target := userID
-	email := ""
-	if user, err := s.userRepo.GetByID(ctx, userID); err == nil {
-		email = user.Email
-	}
-	_ = s.auditService.Record(ctx, audit.Event{
-		UserID:     userID,
-		Action:     audit.ActionSessionsRevoked,
-		TargetType: "user",
-		TargetID:   &target,
-		TargetName: email,
-		Metadata:   map[string]interface{}{"sessions_revoked": count, "scope": scope},
-	})
+func sessionsRevokedEvent(user *users.User, count int64, scope string) audit.Event {
+	return userEvent(user, audit.ActionSessionsRevoked, map[string]interface{}{"sessions_revoked": count, "scope": scope})
 }
 
 // hashToken hashes a token using SHA-256
@@ -510,16 +493,8 @@ func (s *authService) Register(ctx context.Context, req RegisterRequest) (*Regis
 		return nil, err
 	}
 
-	// Start a transaction
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
 	invited := strings.TrimSpace(req.InviteToken) != ""
 
-	// Create user
 	userID := uuid.New()
 	user := &users.User{
 		ID:            userID,
@@ -530,78 +505,86 @@ func (s *authService) Register(ctx context.Context, req RegisterRequest) (*Regis
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
+	result := &RegisterResult{UserID: userID, VerificationRequired: !invited}
+	var verificationToken string
 
-	if err := s.userRepo.WithTx(tx).Create(ctx, user); err != nil {
-		if errors.Is(err, users.ErrDuplicate) {
-			return nil, ErrUserAlreadyExists
+	err = s.auditService.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		if err := s.userRepo.WithTx(tx).Create(ctx, user); err != nil {
+			if errors.Is(err, users.ErrDuplicate) {
+				return nil, ErrUserAlreadyExists
+			}
+			return nil, err
 		}
-		return nil, err
-	}
+		events := []audit.Event{userEvent(user, audit.ActionUserRegistered, map[string]interface{}{"invited": invited})}
 
-	if invited {
-		invite, err := s.invites.ClaimForNewUser(ctx, tx, req.InviteToken, user.Email, userID)
+		if invited {
+			invite, err := s.invites.ClaimForNewUser(ctx, tx, req.InviteToken, user.Email, userID)
+			if err != nil {
+				return nil, err
+			}
+			result.OrganizationID = invite.OrganizationID
+			return append(events, organizations.AcceptedEvent(invite, userID)), nil
+		}
+
+		// Create auto-organization for the user
+		result.OrganizationID = uuid.New()
+		orgQuery := `
+			INSERT INTO organizations (id, name, created_at, updated_at)
+			VALUES ($1, $2, $3, $4)
+		`
+		if _, err := tx.Exec(ctx, orgQuery, result.OrganizationID, req.Name+"'s Organization", time.Now(), time.Now()); err != nil {
+			return nil, err
+		}
+
+		// Add user to organization as owner
+		userOrgQuery := `
+			INSERT INTO user_organizations (user_id, organization_id, role, created_at)
+			VALUES ($1, $2, $3, $4)
+		`
+		if _, err := tx.Exec(ctx, userOrgQuery, userID, result.OrganizationID, "owner", time.Now()); err != nil {
+			return nil, err
+		}
+
+		verificationToken, err = s.issueVerificationToken(ctx, s.verificationTokenRepo.WithTx(tx), userID)
 		if err != nil {
 			return nil, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		s.invites.RecordAccepted(ctx, invite, userID)
-		return &RegisterResult{UserID: userID, OrganizationID: invite.OrganizationID}, nil
-	}
-
-	// Create auto-organization for the user
-	orgID := uuid.New()
-	orgQuery := `
-		INSERT INTO organizations (id, name, created_at, updated_at)
-		VALUES ($1, $2, $3, $4)
-	`
-	_, err = tx.Exec(ctx, orgQuery, orgID, req.Name+"'s Organization", time.Now(), time.Now())
+		return events, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Add user to organization as owner
-	userOrgQuery := `
-		INSERT INTO user_organizations (user_id, organization_id, role, created_at)
-		VALUES ($1, $2, $3, $4)
-	`
-	_, err = tx.Exec(ctx, userOrgQuery, userID, orgID, "owner", time.Now())
-	if err != nil {
-		return nil, err
+	if !invited {
+		s.sendVerificationEmail(ctx, user, verificationToken)
 	}
-
-	verificationToken, err := s.issueVerificationToken(ctx, s.verificationTokenRepo.WithTx(tx), userID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	s.sendVerificationEmail(ctx, user, verificationToken)
-
-	return &RegisterResult{UserID: userID, VerificationRequired: true, OrganizationID: orgID}, nil
+	return result, nil
 }
 
 func (s *authService) ResendVerification(ctx context.Context, address string) error {
 	user, err := s.userRepo.GetByEmail(ctx, users.NormalizeEmail(address))
 	if errors.Is(err, users.ErrNotFound) {
-		return nil
+		// A broken audit log must answer the same whether or not there is an account
+		return s.auditService.CheckWritable(ctx)
 	}
 	if err != nil {
 		return err
 	}
 	if user.EmailVerified {
-		return nil
+		return s.auditService.CheckWritable(ctx)
 	}
 
-	if err := s.verificationTokenRepo.InvalidateForUser(ctx, user.ID); err != nil {
-		return err
-	}
-	token, err := s.issueVerificationToken(ctx, s.verificationTokenRepo, user.ID)
+	var token string
+	err = s.withUser(ctx, user.ID, func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
+		repo := s.verificationTokenRepo.WithTx(tx)
+		if err := repo.InvalidateForUser(ctx, current.ID); err != nil {
+			return nil, err
+		}
+		if token, err = s.issueVerificationToken(ctx, repo, current.ID); err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(current, audit.ActionVerificationRequested, nil)}, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -616,7 +599,8 @@ const passwordResetTTL = time.Hour
 func (s *authService) RequestPasswordReset(ctx context.Context, address string) error {
 	user, err := s.userRepo.GetByEmail(ctx, users.NormalizeEmail(address))
 	if errors.Is(err, users.ErrNotFound) {
-		return nil
+		// A broken audit log must answer the same whether or not there is an account
+		return s.auditService.CheckWritable(ctx)
 	}
 	if err != nil {
 		return err
@@ -627,19 +611,17 @@ func (s *authService) RequestPasswordReset(ctx context.Context, address string) 
 		return err
 	}
 	expiresAt := time.Now().Add(passwordResetTTL)
-	tx, err := s.pool.Begin(ctx)
+	err = s.withUser(ctx, user.ID, func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
+		// Only the newest link works
+		if _, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`, current.ID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, current.ID, s.hashToken(token), expiresAt); err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(current, audit.ActionPasswordResetRequested, nil)}, nil
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	// Only the newest link works
-	if _, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL`, user.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, user.ID, s.hashToken(token), expiresAt); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 
@@ -680,46 +662,36 @@ func (s *authService) ResetPassword(ctx context.Context, token, newPassword stri
 		return err
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	result, err := tx.Exec(ctx, `
-		UPDATE password_reset_tokens SET used_at = NOW()
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
-	`, tokenHash)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() == 0 {
-		return ErrInvalidResetToken // used by a concurrent request
-	}
-	// Following the link proves the address, and the new password ends any lockout
-	if _, err := tx.Exec(ctx, `
-		UPDATE users SET password_hash = $2, email_verified = true, failed_login_attempts = 0,
-			login_locked_until = NULL, updated_at = NOW()
-		WHERE id = $1
-	`, userID, passwordHash); err != nil {
-		return err
-	}
-	revoked, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()`, userID)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	_ = s.auditService.Record(ctx, audit.Event{
-		UserID:     user.ID,
-		Action:     audit.ActionPasswordReset,
-		TargetType: "user",
-		TargetID:   &user.ID,
-		TargetName: user.Email,
-		Metadata:   map[string]interface{}{"refresh_tokens_revoked": revoked.RowsAffected()},
+	err = s.withUser(ctx, userID, func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
+		result, err := tx.Exec(ctx, `
+			UPDATE password_reset_tokens SET used_at = NOW()
+			WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+		`, tokenHash)
+		if err != nil {
+			return nil, err
+		}
+		if result.RowsAffected() == 0 {
+			return nil, ErrInvalidResetToken // used by a concurrent request
+		}
+		// Following the link proves the address, and the new password ends any lockout
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET password_hash = $2, email_verified = true, failed_login_attempts = 0,
+				login_locked_until = NULL, updated_at = NOW()
+			WHERE id = $1
+		`, userID, passwordHash); err != nil {
+			return nil, err
+		}
+		revoked, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()`, userID)
+		if err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(current, audit.ActionPasswordReset,
+			map[string]interface{}{"refresh_tokens_revoked": revoked.RowsAffected()})}, nil
 	})
-	return nil
+	if errors.Is(err, ErrUserNotFound) {
+		return ErrInvalidResetToken
+	}
+	return err
 }
 
 // issueVerificationToken stores the hash of a new verification token and returns the token.
@@ -772,17 +744,20 @@ func (s *authService) VerifyEmail(ctx context.Context, token string) error {
 		return ErrInvalidVerification
 	}
 
-	// Mark token as used
-	if err := s.verificationTokenRepo.MarkAsUsed(ctx, verificationToken.ID); err != nil {
-		return err
+	// Using the token and verifying the address happen together, and only once
+	err = s.withUser(ctx, verificationToken.UserID, func(tx pgx.Tx, user *users.User) ([]audit.Event, error) {
+		if err := s.verificationTokenRepo.WithTx(tx).MarkAsUsed(ctx, verificationToken.ID); err != nil {
+			return nil, err
+		}
+		if err := s.userRepo.WithTx(tx).MarkEmailVerified(ctx, user.ID); err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(user, audit.ActionEmailVerified, nil)}, nil
+	})
+	if errors.Is(err, email.ErrTokenNotFound) || errors.Is(err, ErrUserNotFound) {
+		return ErrInvalidVerification
 	}
-
-	// Mark user's email as verified
-	if err := s.userRepo.MarkEmailVerified(ctx, verificationToken.UserID); err != nil {
-		return err
-	}
-
-	return nil
+	return err
 }
 
 // generateVerificationToken generates a secure random verification token
@@ -820,29 +795,19 @@ func (s *authService) ChangePassword(ctx context.Context, userID, currentSession
 		return err
 	}
 
-	var revoked int64
-	err = s.withUser(ctx, userID, func(tx pgx.Tx, current *users.User) (err error) {
+	return s.withUser(ctx, userID, func(tx pgx.Tx, current *users.User) ([]audit.Event, error) {
 		if current.PasswordHash != user.PasswordHash {
-			return ErrInvalidCurrentPassword // changed or reset meanwhile
+			return nil, ErrInvalidCurrentPassword // changed or reset meanwhile
 		}
 		if err := s.userRepo.WithTx(tx).UpdatePassword(ctx, userID, newPasswordHash); err != nil {
-			return err
+			return nil, err
 		}
 		// Whoever knew the old password may hold a session; end all of them except the caller's
-		revoked, err = s.refreshTokenRepo.WithTx(tx).RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
-		return err
+		revoked, err := s.refreshTokenRepo.WithTx(tx).RevokeAllByUserIDExceptFamily(ctx, userID, currentSession)
+		if err != nil {
+			return nil, err
+		}
+		return []audit.Event{userEvent(current, audit.ActionPasswordChanged,
+			map[string]interface{}{"sessions_revoked": revoked})}, nil
 	})
-	if err != nil {
-		return err
-	}
-
-	_ = s.auditService.Record(ctx, audit.Event{
-		UserID:     user.ID,
-		Action:     audit.ActionPasswordChanged,
-		TargetType: "user",
-		TargetID:   &user.ID,
-		TargetName: user.Email,
-		Metadata:   map[string]interface{}{"sessions_revoked": revoked},
-	})
-	return nil
 }
