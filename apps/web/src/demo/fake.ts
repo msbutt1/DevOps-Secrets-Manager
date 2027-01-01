@@ -49,6 +49,7 @@ class Failure extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly organization?: Schemas['ForbiddenError']['organization'],
   ) {
     super(message);
   }
@@ -109,15 +110,34 @@ function createRoutes(db: State, leave: () => void): Route[] {
   }
 
   const { me, organization } = db;
+  const mfaBlocked = () => organization.require_mfa && !db.mfa.enabled;
+  const checkTeamAccess = () => {
+    if (!mfaBlocked()) return;
+    const { id, name } = organization;
+    throw new Failure(
+      403,
+      'org_mfa_required',
+      `${name} requires two-factor login. Turn it on in the console under Settings, then try again.`,
+      { id, name },
+    );
+  };
   const person = (id: string) => db.people.find((p) => p.id === id);
   const vaultOf = (env: EnvironmentRecord) => find(db.vaults, env.vault_id, 'Vault');
-  const envById = (id: string) => find(db.environments, id, 'Environment');
+  const envById = (id: string) => {
+    const env = find(db.environments, id, 'Environment');
+    checkTeamAccess();
+    return env;
+  };
   const envsOf = (vault: VaultRecord) => db.environments.filter((e) => e.vault_id === vault.id);
   const secretsOf = (envId: string) =>
     db.secrets
       .filter((s) => s.environment_id === envId)
       .sort((a, b) => a.key_name.localeCompare(b.key_name));
-  const secretById = (id: string) => find(db.secrets, id, 'Secret');
+  const secretById = (id: string) => {
+    const secret = find(db.secrets, id, 'Secret');
+    checkTeamAccess();
+    return secret;
+  };
   const current = (secret: SecretRecord) => secret.versions[secret.versions.length - 1];
   const rotationDue = (s: SecretRecord) =>
     s.rotation_interval_days
@@ -136,6 +156,7 @@ function createRoutes(db: State, leave: () => void): Route[] {
     const vault = where.vault ?? (where.env && vaultOf(where.env));
     db.audit.unshift(
       db.event(action, me, {
+        organization_id: target.type === 'user' ? null : organization.id,
         vault_id: vault?.id ?? null,
         vault_name: vault?.name ?? null,
         environment_id: where.env?.id ?? null,
@@ -288,16 +309,21 @@ function createRoutes(db: State, leave: () => void): Route[] {
   });
 
   // ---------- organization ----------
-  const orgOut = () => ({
-    ...organization,
-    role: me.org_role,
-    require_mfa: false,
-    mfa_blocked: false,
-    member_count: db.people.length,
-    vault_count: db.vaults.length,
-  });
+  const orgOut = (): Schemas['Organization'] => {
+    const { id, name, require_mfa } = organization;
+    const discovery = { id, name, require_mfa, role: me.org_role, mfa_blocked: mfaBlocked() };
+    return discovery.mfa_blocked
+      ? discovery
+      : {
+          ...organization,
+          ...discovery,
+          member_count: db.people.length,
+          vault_count: db.vaults.length,
+        };
+  };
   const ownOrg = (id: string) => {
     if (id !== organization.id) throw notFound('Organization');
+    checkTeamAccess();
   };
   const orgMember = (id: string) => {
     const member = person(id);
@@ -319,12 +345,34 @@ function createRoutes(db: State, leave: () => void): Route[] {
   on('get', '/orgs/{id}', 200, ({ ids: [id] }) => (ownOrg(id), orgOut()));
   on('patch', '/orgs/{id}', 200, ({ ids: [id], body }) => {
     ownOrg(id);
-    const name = (body.name ?? organization.name).trim();
+    const { name: requestedName, require_mfa: requireMfa } = body;
+    if (
+      (requestedName === undefined && requireMfa === undefined) ||
+      (requestedName !== undefined && typeof requestedName !== 'string') ||
+      (requireMfa !== undefined && typeof requireMfa !== 'boolean') ||
+      Object.keys(body).some((key) => key !== 'name' && key !== 'require_mfa')
+    )
+      throw invalid('Provide a name or a two-factor login requirement', 'invalid_request');
+    if (
+      (requireMfa !== undefined && me.org_role !== 'owner') ||
+      (requestedName !== undefined && !['owner', 'admin'].includes(me.org_role))
+    )
+      throw new Failure(403, 'forbidden', 'You cannot update this organization');
+    if (requireMfa && !db.mfa.enabled) {
+      throw conflict('mfa_not_enabled', 'Turn on two-factor login for your own account first.');
+    }
+    const name = (requestedName ?? organization.name).trim();
     if (!name || name.length > 100)
       throw invalid('organization names must be 1-100 characters', 'invalid_request');
-    const old = organization.name;
-    Object.assign(organization, { name, updated_at: now() });
-    onOrg('org.updated', name, { old_name: old });
+    if (name !== organization.name) {
+      const old = organization.name;
+      Object.assign(organization, { name, updated_at: now() });
+      onOrg('org.updated', name, { old_name: old });
+    }
+    if (requireMfa !== undefined && requireMfa !== organization.require_mfa) {
+      Object.assign(organization, { require_mfa: requireMfa, updated_at: now() });
+      onOrg(requireMfa ? 'org.mfa_requirement_enabled' : 'org.mfa_requirement_disabled', name);
+    }
     return orgOut();
   });
   on('get', '/orgs/{id}/members', 200, ({ ids: [id] }) => (ownOrg(id), db.people.map(memberOut)));
@@ -393,7 +441,11 @@ function createRoutes(db: State, leave: () => void): Route[] {
   on('post', '/invites/accept', 200, noInvite);
 
   // ---------- vaults ----------
-  const vaultById = (id: string) => find(db.vaults, id, 'Vault');
+  const vaultById = (id: string) => {
+    const vault = find(db.vaults, id, 'Vault');
+    checkTeamAccess();
+    return vault;
+  };
   const vaultOut = (v: VaultRecord): Schemas['Vault'] => {
     const envs = envsOf(v);
     return {
@@ -424,9 +476,12 @@ function createRoutes(db: State, leave: () => void): Route[] {
   on('get', '/vaults', 200, ({ query }) => {
     const org = query.get('organizationId');
     if (org && org !== organization.id) return [];
+    if (org) checkTeamAccess();
+    if (mfaBlocked()) return [];
     return [...db.vaults].sort((a, b) => a.name.localeCompare(b.name)).map(vaultOut);
   });
   on('post', '/vaults', 201, ({ body }) => {
+    checkTeamAccess();
     const vault: VaultRecord = {
       id: db.newId(),
       name: vaultName(body.name),
@@ -886,6 +941,7 @@ function createRoutes(db: State, leave: () => void): Route[] {
   });
   on('delete', '/tokens/{id}', 204, ({ ids: [id] }) => {
     const token = find(db.tokens, id, 'Service token');
+    checkTeamAccess();
     onToken('token.revoked', token);
     remove(db.tokens, (t) => t === token);
   });
@@ -898,6 +954,13 @@ function createRoutes(db: State, leave: () => void): Route[] {
     return time + (raw.length === 10 ? addDays * DAY : 0);
   };
   on('get', '/audit', 200, ({ query }) => {
+    if (query.get('organizationId') === organization.id) checkTeamAccess();
+    if (mfaBlocked()) {
+      const vaultId = query.get('vaultId');
+      const envId = query.get('environmentId');
+      if (vaultId) vaultById(vaultId);
+      if (envId) envById(envId);
+    }
     const start = day(query.get('startDate'));
     const end = day(query.get('endDate'), 1);
     const excluded = query.getAll('excludeAction');
@@ -916,7 +979,9 @@ function createRoutes(db: State, leave: () => void): Route[] {
       (!email || e.user_email.toLowerCase().includes(email)) &&
       (start === null || Date.parse(e.timestamp) >= start) &&
       (end === null || Date.parse(e.timestamp) < end);
-    const all = db.audit.filter(matches);
+    const all = db.audit.filter(
+      (event) => (!mfaBlocked() || !event.organization_id) && matches(event),
+    );
     const page = Math.max(1, Number(query.get('page')) || 1);
     const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 50));
     return {
@@ -929,8 +994,11 @@ function createRoutes(db: State, leave: () => void): Route[] {
   });
 
   // ---------- dashboard and search ----------
-  const inScope = (query: URLSearchParams) =>
-    [null, organization.id].includes(query.get('organizationId'));
+  const inScope = (query: URLSearchParams) => {
+    const id = query.get('organizationId');
+    if (id === organization.id) checkTeamAccess();
+    return (id === null || id === organization.id) && !mfaBlocked();
+  };
   const scoped = (query: URLSearchParams) => {
     if (!inScope(query)) return [];
     return db.secrets.map((secret) => {
@@ -945,16 +1013,17 @@ function createRoutes(db: State, leave: () => void): Route[] {
 
   on('get', '/stats', 200, ({ query }) => {
     const all = scoped(query).map((s) => s.secret);
+    const included = inScope(query);
     const expired = (s: SecretRecord) => within(s.expires_at, 0);
     return {
-      vaults: db.vaults.length,
-      environments: db.environments.length,
+      vaults: included ? db.vaults.length : 0,
+      environments: included ? db.environments.length : 0,
       secrets: all.length,
       secrets_expired: all.filter(expired).length,
       secrets_expiring_soon: all.filter((s) => !expired(s) && within(s.expires_at, 30)).length,
       secrets_rotation_overdue: all.filter((s) => within(rotationDue(s), 0)).length,
-      users: db.people.length,
-      active_users: db.people.filter(
+      users: included ? db.people.length : 0,
+      active_users: (included ? db.people : []).filter(
         (p) => p.last_login_at && Date.now() - Date.parse(p.last_login_at) < 30 * DAY,
       ).length,
       expiring_soon_days: 30,
@@ -1103,7 +1172,11 @@ export function createDemoTransport({ leave }: { leave: () => void }): Transport
       return route.status === 204 ? reply(204) : reply(route.status, result);
     } catch (error) {
       if (error instanceof Failure) {
-        return reply(error.status, { error: error.code, message: error.message });
+        return reply(error.status, {
+          error: error.code,
+          message: error.message,
+          organization: error.organization,
+        });
       }
       console.error(error);
       return reply(500, { error: 'internal_error', message: 'An unexpected error occurred' });

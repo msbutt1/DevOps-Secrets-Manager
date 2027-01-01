@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { orgsApi } from '@/lib/api-client';
-import type { CreateInviteRequest, VaultRole } from '@/types/api';
+import { dropTeamQueries } from '@/lib/query-client';
+import type { CreateInviteRequest, Organization, VaultRole } from '@/types/api';
 
 export const orgKeys = {
   all: ['orgs'] as const,
@@ -11,7 +12,28 @@ export const orgKeys = {
 };
 
 export function useOrganizations(enabled = true) {
-  return useQuery({ queryKey: orgKeys.list(), queryFn: orgsApi.list, enabled });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: orgKeys.list(),
+    queryFn: async ({ signal }) => {
+      const organizations = await orgsApi.list(signal);
+      if (!signal.aborted) {
+        const previous = client.getQueryData<Organization[]>(orgKeys.list()) ?? [];
+        const previouslyBlocked = new Set(
+          previous.filter((org) => org.mfaBlocked).map((org) => org.id),
+        );
+        const changed = organizations.filter(
+          (org) => previouslyBlocked.has(org.id) !== !!org.mfaBlocked,
+        );
+        if (changed.length) dropTeamQueries(client);
+        if (changed.some((org) => !org.mfaBlocked)) {
+          void client.invalidateQueries({ queryKey: ['vault-route'] });
+        }
+      }
+      return organizations;
+    },
+    enabled,
+  });
 }
 
 export function useOrganizationMembers(orgId: string | undefined) {
@@ -35,6 +57,20 @@ export function useRenameOrganization(orgId: string) {
   return useMutation({
     mutationFn: (name: string) => orgsApi.update(orgId, { name }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: orgKeys.all }),
+  });
+}
+
+export function useRequireOrganizationMfa(orgId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (requireMfa: boolean) => orgsApi.update(orgId, { requireMfa }),
+    onSuccess: (updated) => {
+      void client.cancelQueries({ queryKey: orgKeys.list() });
+      client.setQueryData<Organization[]>(orgKeys.list(), (organizations) =>
+        organizations?.map((org) => (org.id === updated.id ? updated : org)),
+      );
+      void client.invalidateQueries({ queryKey: orgKeys.list() });
+    },
   });
 }
 

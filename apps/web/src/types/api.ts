@@ -196,3 +196,4 @@ export type VaultKeyRotation = Schema<'VaultKeyRotation'>;
 
 // API Error
 export type ApiError = Schema<'Error'>;
+export type ForbiddenApiError = Schema<'ForbiddenError'>;

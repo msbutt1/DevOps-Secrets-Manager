@@ -4,19 +4,25 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/contexts/AuthContext';
-import { useOrganizations } from '@/hooks/use-organizations';
+import { orgKeys, useOrganizations } from '@/hooks/use-organizations';
+import { onOrganizationBlocked } from '@/lib/api-client';
 import { pickDefaultOrganization } from '@/lib/organizations';
+import { dropTeamQueries } from '@/lib/query-client';
 import type { Organization } from '@/types/api';
 
 interface OrganizationContextType {
   organizations: Organization[];
   /** The organization org-level pages (dashboard, vaults, audit, members) are scoped to */
   currentOrganization: Organization | null;
-  setCurrentOrganizationId: (id: string) => void;
+  setCurrentOrganizationId: (id: string, restoreFocus?: boolean) => void;
+  takeSwitcherFocus: () => boolean;
+  accessKey: string;
   isLoading: boolean;
 }
 
@@ -44,11 +50,56 @@ const saveChoice = (userId: string, orgId: string) => {
 export const OrganizationProvider = ({ children }: { children: ReactNode }) => {
   const { user, isAuthenticated } = useAuth();
   const { data: organizations = [], isLoading } = useOrganizations(isAuthenticated);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const client = useQueryClient();
+  const [selection, setSelection] = useState<{ userId: string; id: string }>();
+  const switcherFocus = useRef(false);
+  const previousEnrollment = useRef<boolean>();
+  const userId = user?.id;
+  const savedId = useMemo(() => (userId ? readChoice(userId) : null), [userId]);
+  const selectedId = selection && selection.userId === userId ? selection.id : savedId;
 
   useEffect(() => {
-    setSelectedId(user ? readChoice(user.id) : null);
-  }, [user]);
+    if (!isAuthenticated) return;
+    return onOrganizationBlocked(({ id, name }) => {
+      const organizations = client.getQueryData<Organization[]>(orgKeys.list());
+      const membership = organizations?.find((org) => org.id === id);
+      if (membership?.mfaBlocked) return;
+
+      void client.cancelQueries({ queryKey: orgKeys.list() });
+      dropTeamQueries(client);
+      if (membership) {
+        client.setQueryData<Organization[]>(
+          orgKeys.list(),
+          organizations?.map((org) =>
+            org.id === id
+              ? { id, name, role: membership.role, requireMfa: true, mfaBlocked: true }
+              : org,
+          ),
+        );
+      }
+      void client.invalidateQueries({ queryKey: orgKeys.list() });
+    });
+  }, [client, isAuthenticated]);
+
+  const mfaEnabled = user?.mfaEnabled;
+  useEffect(() => {
+    const previous = previousEnrollment.current;
+    previousEnrollment.current = mfaEnabled;
+    if (previous === undefined || mfaEnabled === undefined || previous === mfaEnabled) return;
+
+    if (!mfaEnabled) {
+      void client.cancelQueries({ queryKey: orgKeys.list() });
+      dropTeamQueries(client);
+      client.setQueryData<Organization[]>(orgKeys.list(), (organizations) =>
+        organizations?.map((org) => {
+          const { id, name, role, requireMfa } = org;
+          return requireMfa ? { id, name, role, requireMfa, mfaBlocked: true } : org;
+        }),
+      );
+    }
+    void client.invalidateQueries({ queryKey: orgKeys.list() });
+    void client.invalidateQueries({ queryKey: ['vault-route'] });
+  }, [client, mfaEnabled]);
 
   const currentOrganization = useMemo(
     () => organizations.find((o) => o.id === selectedId) ?? pickDefaultOrganization(organizations),
@@ -56,16 +107,38 @@ export const OrganizationProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const setCurrentOrganizationId = useCallback(
-    (id: string) => {
-      setSelectedId(id);
-      if (user) saveChoice(user.id, id);
+    (id: string, restoreFocus = false) => {
+      switcherFocus.current = restoreFocus;
+      if (userId) {
+        setSelection({ userId, id });
+        saveChoice(userId, id);
+      }
     },
-    [user],
+    [userId],
+  );
+
+  const takeSwitcherFocus = useCallback(() => {
+    const restore = switcherFocus.current;
+    switcherFocus.current = false;
+    return restore;
+  }, []);
+  const accessKey = JSON.stringify(
+    organizations
+      .filter((org) => org.mfaBlocked)
+      .map((org) => org.id)
+      .sort(),
   );
 
   return (
     <OrganizationContext.Provider
-      value={{ organizations, currentOrganization, setCurrentOrganizationId, isLoading }}
+      value={{
+        organizations,
+        currentOrganization,
+        setCurrentOrganizationId,
+        takeSwitcherFocus,
+        accessKey,
+        isLoading,
+      }}
     >
       {children}
     </OrganizationContext.Provider>

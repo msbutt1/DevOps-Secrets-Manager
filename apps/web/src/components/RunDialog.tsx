@@ -33,7 +33,8 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
     return () => clearTimeout(timer);
   }, [term]);
 
-  const { data: vaults = [] } = useVaults(currentOrganization?.id);
+  const canSearch = !currentOrganization?.mfaBlocked;
+  const { data: vaults = [] } = useVaults(currentOrganization?.id, canSearch);
   const {
     data: secrets = [],
     isFetching,
@@ -41,7 +42,7 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
   } = useQuery({
     queryKey: ['search', debounced, currentOrganization?.id],
     queryFn: () => searchApi.secrets(debounced, currentOrganization?.id),
-    enabled: debounced.length > 0,
+    enabled: canSearch && debounced.length > 0,
   });
 
   const wanted = term.trim().toLowerCase();
@@ -55,7 +56,7 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
       icon: item.icon,
       path: item.path,
     })),
-    ...vaults
+    ...(canSearch ? vaults : [])
       .filter((vault) => matches(vault.name))
       .slice(0, 8)
       .map((vault) => ({
@@ -66,7 +67,7 @@ export const RunDialog = ({ onClose }: { onClose: () => void }) => {
         path: `/vaults/${vault.id}`,
       })),
     // Results of the previous term stay out while the next search runs
-    ...(wanted && !searching ? secrets : []).map((secret) => ({
+    ...(canSearch && wanted && !searching ? secrets : []).map((secret) => ({
       id: secret.secretId,
       label: secret.keyName,
       detail: `${secret.vaultName} / ${secret.environmentName}`,

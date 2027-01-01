@@ -103,6 +103,34 @@ describe('auth token handling', () => {
     expect(fetchMock.mock.calls[3][1].headers.Authorization).toBe('Bearer new');
   });
 
+  it.each([
+    [503, 'audit_unavailable'],
+    [500, 'outcome_unknown'],
+  ])('preserves %s from refresh without clearing the access token', async (status, error) => {
+    fetchMock.mockResolvedValueOnce(json(200, { access_token: 'old', expires_in: 900 }));
+    await authApi.login({ email: 'a@example.test', password: 'pw' });
+    fetchMock
+      .mockResolvedValueOnce(json(401, { error: 'token_expired', message: 'Expired' }))
+      .mockResolvedValueOnce(json(status, { error, message: 'The server reason' }));
+    await expect(statsApi.get()).rejects.toMatchObject({
+      code: error,
+      message: 'The server reason',
+    });
+    expect(isAuthenticated()).toBe(true);
+  });
+
+  it('signs out after a successful logout without refreshing', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { access_token: 'old', expires_in: 900 }));
+    await authApi.login({ email: 'a@example.test', password: 'pw' });
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await authApi.logout();
+    expect(isAuthenticated()).toBe(false);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/auth/login',
+      '/api/auth/logout',
+    ]);
+  });
+
   it('keeps the error code of failed requests', async () => {
     fetchMock.mockResolvedValueOnce(
       json(403, { error: 'email_not_verified', message: 'Please verify your email address' }),

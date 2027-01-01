@@ -1,8 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
-import { clearTokens } from '@/lib/api-client';
-import { AuthProvider } from './AuthContext';
+import { clearTokens, isAuthenticated, setTokens } from '@/lib/api-client';
+import { useToast } from '@/hooks/use-toast';
+import { AuthProvider, useAuth } from './AuthContext';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
@@ -109,4 +110,60 @@ describe('restoring the session on page load', () => {
     await settle(2_000);
     expect(screen.getByText('the dashboard')).toBeInTheDocument();
   });
+
+  it.each([
+    [503, 'audit_unavailable', 'The audit log could not record this request.'],
+    [500, 'outcome_unknown', 'Check whether the change was made before trying again.'],
+  ])('shows the server reason for a failed refresh (%s)', async (status, error, message) => {
+    fetchMock.mockImplementation(async () => json(status, { error, message }));
+    await show();
+    expect(screen.getByRole('status')).toHaveTextContent(message);
+    expect(screen.queryByText('the login page')).not.toBeInTheDocument();
+  });
+});
+
+it.each([
+  [503, 'audit_unavailable', 'The audit log could not record this request.'],
+  [500, 'outcome_unknown', 'Check whether the change was made before trying again.'],
+])('keeps the profile and reports a failed logout (%s)', async (status, error, message) => {
+  const fetchMock = vi.fn(async (url: string) =>
+    url.endsWith('/auth/logout')
+      ? json(status, { error, message })
+      : json(200, { id: 'u1', email: 'person@example.com' }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  setTokens({ accessToken: 'session', expiresIn: 900 });
+
+  const Session = () => {
+    const { user, logout } = useAuth();
+    const { toasts } = useToast();
+    return (
+      <>
+        <p>{user?.email}</p>
+        <button onClick={() => void logout().catch(() => undefined)}>Log Out</button>
+        {toasts.map(({ id, title, description }) => (
+          <p key={id}>
+            {title} {description}
+          </p>
+        ))}
+      </>
+    );
+  };
+  try {
+    render(
+      <AuthProvider>
+        <Session />
+      </AuthProvider>,
+    );
+    await screen.findByText('person@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Log Out' }));
+    await waitFor(() =>
+      expect(screen.getByText(`Could not log out ${message}`)).toBeInTheDocument(),
+    );
+    expect(screen.getByText('person@example.com')).toBeInTheDocument();
+    expect(isAuthenticated()).toBe(true);
+  } finally {
+    act(() => clearTokens());
+    vi.unstubAllGlobals();
+  }
 });
