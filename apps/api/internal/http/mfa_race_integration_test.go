@@ -200,12 +200,17 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	code := enrolled.code(t)
 	repair := breakAudit(t, api) // nothing can be appended now
 
-	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/enable", pending.Token,
+	failedEnable := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/enable", pending.Token,
 		map[string]string{"code": totp.Code(secret, totp.Step(time.Now()))})
-	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
+	failedRecovery := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
-	api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/disable", enrolled.Token,
+	failedDisable := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/disable", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
+	for _, resp := range []apitest.Response{failedEnable, failedRecovery, failedDisable} {
+		if got := errorCode(t, resp); got != "audit_unavailable" {
+			t.Errorf("broken audit chain returned %q, want audit_unavailable", got)
+		}
+	}
 
 	var on []uuid.UUID
 	rows, err := api.Pool.Query(context.Background(), `SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL`)

@@ -86,7 +86,10 @@ func TestEveryAuditActionIsRecorded(t *testing.T) {
 	api.MustDo(http.StatusCreated, "POST", "/auth/register", "", map[string]string{
 		"email": "unverified@example.test", "password": apitest.TestPassword, "name": "Unverified",
 	})
+	originalVerification := api.Email.WaitForToken(t, "unverified@example.test")
 	api.MustDo(http.StatusAccepted, "POST", "/auth/resend-verification", "", map[string]string{"email": "unverified@example.test"})
+	verification := waitForNewToken(t, api, "unverified@example.test", originalVerification)
+	api.MustDo(http.StatusOK, "POST", "/auth/verify-email", "", map[string]string{"token": verification})
 
 	// Last, because it signs the owner out everywhere (the access token keeps working briefly)
 	previousToken := api.Email.WaitForToken(t, f.owner.Email)
