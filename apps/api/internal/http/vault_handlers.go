@@ -166,6 +166,11 @@ func (h *VaultHandlers) HandleCreateVault(w http.ResponseWriter, r *http.Request
 	// Organization owners, admins and developers may create vaults; the creator becomes the vault owner
 	allowed, err := h.policyService.CanOnOrg(r.Context(), claims.UserID, orgID, policy.ActionOrgVaultCreate)
 	if err != nil {
+		var blocked *policy.OrgMFARequiredError
+		if errors.As(err, &blocked) {
+			writeOrgMFARequired(w, blocked)
+			return
+		}
 		if errors.Is(err, policy.ErrNoRole) {
 			h.respondError(w, http.StatusForbidden, "forbidden", "User is not a member of this organization")
 			return

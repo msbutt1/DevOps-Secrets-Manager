@@ -22,6 +22,8 @@ const (
 	accessNotFound
 	// accessForbidden: the caller can see the vault but their role lacks the permission.
 	accessForbidden
+	// accessMFARequired: the caller has a role, but the organization requires two-factor login.
+	accessMFARequired
 	accessError
 )
 
@@ -31,6 +33,9 @@ func checkVaultAccess(ctx context.Context, ps policy.PolicyService, userID, vaul
 	if err != nil {
 		if errors.Is(err, policy.ErrVaultNotFound) {
 			return "", accessNotFound, nil
+		}
+		if errors.Is(err, policy.ErrOrgMFARequired) {
+			return "", accessMFARequired, err
 		}
 		return "", accessError, err
 	}
@@ -45,9 +50,13 @@ func checkVaultAccess(ctx context.Context, ps policy.PolicyService, userID, vaul
 // It returns the caller's effective role and whether the handler may continue.
 func authorizeVault(w http.ResponseWriter, r *http.Request, ps policy.PolicyService, userID, vaultID uuid.UUID, action policy.Action, resource string, logError func(context.Context, error)) (string, bool) {
 	role, result, err := checkVaultAccess(r.Context(), ps, userID, vaultID, action)
+	var blocked *policy.OrgMFARequiredError
 	switch result {
 	case accessAllowed:
 		return role, true
+	case accessMFARequired:
+		errors.As(err, &blocked)
+		writeOrgMFARequired(w, blocked)
 	case accessNotFound:
 		writeError(w, http.StatusNotFound, "not_found", resource+" not found")
 	case accessForbidden:
@@ -57,6 +66,26 @@ func authorizeVault(w http.ResponseWriter, r *http.Request, ps policy.PolicyServ
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to check permissions")
 	}
 	return role, false
+}
+
+// writeOrgMFARequired tells a member which organization needs them to turn on two-factor login.
+func writeOrgMFARequired(w http.ResponseWriter, blocked *policy.OrgMFARequiredError) {
+	type organization struct {
+		ID   uuid.UUID `json:"id"`
+		Name string    `json:"name"`
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(struct {
+		ErrorResponse
+		Organization organization `json:"organization"`
+	}{
+		ErrorResponse{
+			Error:   "org_mfa_required",
+			Message: blocked.OrganizationName + " requires two-factor login. Turn it on in the console under Settings, then try again.",
+		},
+		organization{blocked.OrganizationID, blocked.OrganizationName},
+	})
 }
 
 // writeTxError answers the errors any audited change can end with, and reports whether err was one.
