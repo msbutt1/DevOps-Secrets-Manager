@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 )
 
@@ -55,6 +57,27 @@ func authorizeVault(w http.ResponseWriter, r *http.Request, ps policy.PolicyServ
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to check permissions")
 	}
 	return role, false
+}
+
+// writeTxError answers the errors any audited change can end with, and reports whether err was one.
+// It comes first in a handler's error mapping.
+func writeTxError(w http.ResponseWriter, err error) bool {
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, audit.ErrUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "audit_unavailable",
+			"This could not be recorded in the audit log, so it was not done. Nothing has changed.")
+	case errors.Is(err, audit.ErrOutcomeUnknown):
+		writeError(w, http.StatusInternalServerError, "outcome_unknown",
+			"The connection to the database was lost while saving. Check whether the change was made before trying again.")
+	case errors.As(err, &pgErr) && pgErr.Code == "55P03": // lock_not_available
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "vault_busy",
+			"The vault is in use by other work, usually a key rotation. Nothing has changed. Try again in a moment.")
+	default:
+		return false
+	}
+	return true
 }
 
 // writeError writes a JSON error response.

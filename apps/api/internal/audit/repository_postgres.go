@@ -50,26 +50,55 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 	return nil
 }
 
-// AppendTx inserts an entry as part of tx, for a change that must not happen without it. The chain
-// stays locked until tx ends, so call it last. The entry must not name a vault: see appendAlone.
-func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error {
-	metadataJSON, err := marshalMetadata(entry)
-	if err != nil {
-		return err
+// AppendTx inserts entries as the last step of tx, for a change that must not happen without them.
+// The chain stays locked until tx ends, so commit straight away. The caller locks every vault the
+// entries name, with the other rows it changes, before this: see appendAlone. With no entries it
+// only locks the chain and checks that it can be extended. It never creates the chain.
+func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entries ...*AuditEntry) error {
+	metadata := make([][]byte, len(entries))
+	var vaults []uuid.UUID
+	for i, entry := range entries {
+		data, err := marshalMetadata(entry)
+		if err != nil {
+			return err
+		}
+		metadata[i] = data
+		if entry.VaultID != nil {
+			vaults = append(vaults, *entry.VaultID)
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, appendTimeout)
 	defer cancel()
+	// A no-op for a caller that holds its vaults already; otherwise the wait happens here, not
+	// while the chain is held.
+	if err := lockVaults(ctx, tx, vaults); err != nil {
+		return fmt.Errorf("failed to append audit log: %w", err)
+	}
 	chain, key, err := readLockedChain(ctx, tx, r.keyring)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errors.New("there is no audit chain yet (the API creates it when it starts)")
 	}
 	if err == nil {
-		err = appendTo(ctx, tx, chain, key, entry, metadataJSON)
+		err = appendTo(ctx, tx, chain, key, entries, metadata)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to append audit log: %w", err)
 	}
 	return nil
+}
+
+// Begin starts a transaction on the log's database, for a change and its entries.
+func (r *postgresRepository) Begin(ctx context.Context) (pgx.Tx, error) {
+	return r.pool.BeginTx(ctx, readCommitted)
+}
+
+// lockVaults takes the key share lock an entry naming a vault needs, in ascending ID order.
+func lockVaults(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`, ids)
+	return err
 }
 
 func marshalMetadata(entry *AuditEntry) ([]byte, error) {
@@ -90,36 +119,39 @@ func (r *postgresRepository) appendAlone(ctx context.Context, entry *AuditEntry,
 		if entry.VaultID == nil {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = $1 FOR KEY SHARE`, entry.VaultID)
-		return err
+		return lockVaults(ctx, tx, []uuid.UUID{*entry.VaultID})
 	})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := appendTo(ctx, tx, chain, key, entry, metadataJSON); err != nil {
+	if err := appendTo(ctx, tx, chain, key, []*AuditEntry{entry}, [][]byte{metadataJSON}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// appendTo adds an entry after the head of the chain, whose lock tx holds.
-func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entry *AuditEntry, metadataJSON []byte) error {
-	seq := chain.headSeq + 1
-	id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadataJSON, seq, chain.headHash)
-	if err != nil {
-		return err
+// appendTo adds entries, in order, after the head of the chain, whose lock tx holds, and moves the
+// head once.
+func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entries []*AuditEntry, metadata [][]byte) error {
+	if len(entries) == 0 {
+		return nil
 	}
-
-	_, err = tx.Exec(ctx, `
-		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
-		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
-	`, id, sum, seq, headMAC(key, seq, sum))
-	if err != nil {
-		return err
+	seq, head := chain.headSeq, chain.headHash
+	for i, entry := range entries {
+		seq++
+		id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadata[i], seq, head)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE audit_logs SET hash = $2 WHERE id = $1`, id, sum); err != nil {
+			return err
+		}
+		entry.ID, entry.Timestamp, head = id, timestamp, sum
 	}
-	entry.ID, entry.Timestamp = id, timestamp
-	return nil
+	_, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
+		seq, head, headMAC(key, seq, head))
+	return err
 }
 
 // insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for

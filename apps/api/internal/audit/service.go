@@ -48,10 +48,22 @@ func RequestContext(next http.Handler) http.Handler {
 
 // AuditService defines the interface for audit operations
 type AuditService interface {
+	// Record is for refusals only: an entry in its own transaction, best effort.
 	Record(ctx context.Context, event Event) error
-	// RecordTx appends the event as the last step of tx, so that both happen or neither does.
-	RecordTx(ctx context.Context, tx pgx.Tx, event Event) error
+	// RecordTx appends the events as the last step of tx, so that both happen or neither does. The
+	// caller commits; prefer CommitWith, which also classifies a failed commit.
+	RecordTx(ctx context.Context, tx pgx.Tx, events ...Event) error
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
+	// Change begins a transaction, runs fn, appends the events fn returns and commits. It returns
+	// nil only after a confirmed commit, or when fn returned no events and nothing was kept. fn must
+	// have no effect outside tx.
+	Change(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) ([]Event, error)) error
+	// CommitWith is the last step of a transaction the caller began: it appends the events and
+	// commits, or rolls back. At least one event is required.
+	CommitWith(ctx context.Context, tx pgx.Tx, events ...Event) error
+	// CheckWritable locks the chain, checks its head and rolls back, for answers that must not
+	// differ between requests that write an entry and requests that do not.
+	CheckWritable(ctx context.Context) error
 }
 
 type auditService struct {
@@ -67,17 +79,26 @@ func NewAuditService(repo Repository, logger *slog.Logger) AuditService {
 	}
 }
 
-// Record appends an event to the audit log.
+// Record appends an event to the audit log in a transaction of its own. A caller that gives up
+// does not cancel it: what it describes has already happened.
 func (s *auditService) Record(ctx context.Context, event Event) error {
-	return s.logFailure(ctx, event, s.repo.Append(ctx, newEntry(ctx, event)))
-}
-
-func (s *auditService) RecordTx(ctx context.Context, tx pgx.Tx, event Event) error {
-	return s.logFailure(ctx, event, s.repo.AppendTx(ctx, tx, newEntry(ctx, event)))
-}
-
-func (s *auditService) logFailure(ctx context.Context, event Event, err error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appendTimeout)
+	defer cancel()
+	tx, err := s.repo.Begin(ctx)
+	if err == nil {
+		defer tx.Rollback(ctx)
+		if err = s.repo.AppendTx(ctx, tx, newEntry(ctx, event)); err == nil {
+			err = tx.Commit(ctx)
+		}
+	}
 	if err != nil {
+		s.logFailure(ctx, err, event)
+	}
+	return err
+}
+
+func (s *auditService) logFailure(ctx context.Context, err error, events ...Event) {
+	for _, event := range events {
 		s.logger.ErrorContext(ctx, "failed to append audit log",
 			"error", err,
 			"actor_user_id", event.UserID,
@@ -85,7 +106,6 @@ func (s *auditService) logFailure(ctx context.Context, event Event, err error) e
 			"resource_type", event.TargetType,
 		)
 	}
-	return err
 }
 
 // newEntry fills in an entry from the event and the request in ctx.

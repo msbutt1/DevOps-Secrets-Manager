@@ -175,7 +175,9 @@ type QueryFilters struct {
 // Repository defines the interface for audit log data access
 type Repository interface {
 	Append(ctx context.Context, entry *AuditEntry) error
-	// AppendTx appends an entry as the last step of tx, for a change that must not happen without it.
-	AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error
+	// AppendTx appends entries as the last step of tx, for a change that must not happen without them.
+	AppendTx(ctx context.Context, tx pgx.Tx, entries ...*AuditEntry) error
+	// Begin starts a transaction on the log's database.
+	Begin(ctx context.Context) (pgx.Tx, error)
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
 }
