@@ -447,7 +447,7 @@ func (h *SecretHandlers) HandleExportEnvironment(w http.ResponseWriter, r *http.
 }
 
 // MaxImportEntries bounds one import request.
-const MaxImportEntries = 500
+const MaxImportEntries = secrets.MaxBatchKeys
 
 // ImportRequest carries parsed .env pairs.
 type ImportRequest struct {
@@ -724,7 +724,8 @@ func (h *SecretHandlers) handleSecretError(w http.ResponseWriter, r *http.Reques
 		h.respondError(w, http.StatusNotFound, "not_found", "Environment not found")
 	case errors.Is(err, secrets.ErrNotFound):
 		h.respondError(w, http.StatusNotFound, "not_found", "Secret not found")
-	case errors.Is(err, secrets.ErrSameEnvironment), errors.Is(err, secrets.ErrDifferentVaults), errors.Is(err, secrets.ErrNoMatchingKeys):
+	case errors.Is(err, secrets.ErrSameEnvironment), errors.Is(err, secrets.ErrDifferentVaults), errors.Is(err, secrets.ErrNoMatchingKeys),
+		errors.Is(err, secrets.ErrTooManyKeys):
 		h.respondError(w, http.StatusBadRequest, "validation_failed", err.Error())
 	case errors.Is(err, secrets.ErrVersionNotFound):
 		h.respondError(w, http.StatusNotFound, "not_found", "Secret version not found")

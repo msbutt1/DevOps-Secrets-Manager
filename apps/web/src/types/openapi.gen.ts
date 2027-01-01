@@ -794,8 +794,8 @@ export interface paths {
      * @description Creates keys that do not exist. With `overwrite`, existing keys get the new value unless it
      *     is the same (no new version is added then); otherwise they are skipped. With `dry_run`
      *     nothing is written and the response is a preview. Requires write permission. Each key is
-     *     written separately and audited as usual, and a real import adds one `env.imported` event;
-     *     if a write fails part-way, the keys before it stay imported.
+     *     audited as usual, and a real import adds one `env.imported` event. The whole import is one
+     *     change: if any write fails, no key is imported.
      */
     post: operations['importEnvironment'];
     delete?: never;
@@ -3461,6 +3461,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
       503: components['responses']['Unavailable'];
     };
@@ -3479,7 +3480,7 @@ export interface operations {
         'application/json': {
           /** Format: uuid */
           source_environment_id: string;
-          /** @description Keys to copy; omit or leave empty to copy them all */
+          /** @description Keys to copy; omit or leave empty to copy them all, if there are at most 500 */
           keys?: string[];
           overwrite?: boolean;
           dry_run?: boolean;
@@ -3496,7 +3497,7 @@ export interface operations {
           'application/json': components['schemas']['ImportResult'];
         };
       };
-      /** @description Missing source, the same environment, a different vault, or no matching keys (`validation_failed`) */
+      /** @description Missing source, the same environment, a different vault, no matching keys, or more than 500 (`validation_failed`) */
       400: {
         headers: {
           [name: string]: unknown;

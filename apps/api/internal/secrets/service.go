@@ -485,6 +485,9 @@ func (s *secretService) readPairs(ctx context.Context, vault *vaults.Vault, envI
 		if len(wanted) > 0 && !wanted[secret.KeyName] {
 			continue
 		}
+		if len(pairs) == MaxBatchKeys {
+			return nil, ErrTooManyKeys
+		}
 		plaintext, err := s.decrypt(vault, secret)
 		if err != nil {
 			return nil, err

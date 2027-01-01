@@ -1188,8 +1188,8 @@ paths:
         Creates keys that do not exist. With `overwrite`, existing keys get the new value unless it
         is the same (no new version is added then); otherwise they are skipped. With `dry_run`
         nothing is written and the response is a preview. Requires write permission. Each key is
-        written separately and audited as usual, and a real import adds one `env.imported` event;
-        if a write fails part-way, the keys before it stay imported.
+        audited as usual, and a real import adds one `env.imported` event. The whole import is one
+        change: if any write fails, no key is imported.
       operationId: importEnvironment
       requestBody:
         required: true
@@ -1214,6 +1214,7 @@ paths:
       responses:
         '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: What was (or would be) done with each key
@@ -1251,7 +1252,7 @@ paths:
                   type: array
                   maxItems: 500
                   items: { type: string }
-                  description: Keys to copy; omit or leave empty to copy them all
+                  description: Keys to copy; omit or leave empty to copy them all, if there are at most 500
                 overwrite: { type: boolean }
                 dry_run: { type: boolean }
       responses:
@@ -1265,7 +1266,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ImportResult' }
         '400':
-          description: Missing source, the same environment, a different vault, or no matching keys (`validation_failed`)
+          description: Missing source, the same environment, a different vault, no matching keys, or more than 500 (`validation_failed`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

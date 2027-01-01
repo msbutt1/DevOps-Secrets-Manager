@@ -9,6 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// MaxBatchKeys bounds how many keys one import or copy writes.
+const MaxBatchKeys = 500
+
 var (
 	ErrNotFound  = errors.New("secret not found")
 	ErrDuplicate = errors.New("secret with this key already exists in the environment")
@@ -26,6 +29,8 @@ var (
 	ErrDifferentVaults = errors.New("environments belong to different vaults")
 	// ErrNoMatchingKeys means a copy matched no secrets in the source environment.
 	ErrNoMatchingKeys = errors.New("no matching secrets in the source environment")
+	// ErrTooManyKeys means a copy would write more than MaxBatchKeys.
+	ErrTooManyKeys = errors.New("a copy can hold at most 500 keys; name the keys to copy")
 	// ErrVersionIsCurrent means a restore named the version that is already current.
 	ErrVersionIsCurrent = errors.New("that version is already the current value")
 )

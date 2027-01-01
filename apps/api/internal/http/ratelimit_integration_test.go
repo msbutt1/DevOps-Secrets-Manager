@@ -43,4 +43,12 @@ func TestRateLimits(t *testing.T) {
 	api.MustDo(http.StatusTooManyRequests, "POST", "/auth/resend-verification", "", resend)
 	api.MustDo(http.StatusAccepted, "POST", "/auth/resend-verification", "", map[string]string{"email": "someone.else@example.test"})
 
+	// Imports and copies are each limited to 30 a minute per user, whatever their outcome.
+	for _, route := range []string{"import", "copy-from"} {
+		path := "/envs/00000000-0000-0000-0000-000000000001/" + route
+		for i := 0; i < 30; i++ {
+			api.MustDo(http.StatusNotFound, "POST", path, other.Token, map[string]any{})
+		}
+		api.MustDo(http.StatusTooManyRequests, "POST", path, other.Token, map[string]any{})
+	}
 }

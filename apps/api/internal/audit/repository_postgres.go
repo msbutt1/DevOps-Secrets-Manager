@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,42 +134,70 @@ func (r *postgresRepository) appendAlone(ctx context.Context, entry *AuditEntry,
 }
 
 // appendTo adds entries, in order, after the head of the chain, whose lock tx holds, and moves the
-// head once.
+// head once. It takes the same number of round trips however many entries there are, as everyone
+// else who writes waits meanwhile. Entries are inserted without prev_hash first, because each one's
+// is the HMAC of the one before as Postgres returns it; the links and HMACs are then stored together.
 func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entries []*AuditEntry, metadata [][]byte) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	seq, head := chain.headSeq, chain.headHash
+	inserts := &pgx.Batch{}
 	for i, entry := range entries {
-		seq++
-		id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadata[i], seq, head)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE audit_logs SET hash = $2 WHERE id = $1`, id, sum); err != nil {
-			return err
-		}
-		entry.ID, entry.Timestamp, head = id, timestamp, sum
+		inserts.Queue(insertSQL, insertArgs(entry, metadata[i], chain.headSeq+int64(i)+1, nil)...)
 	}
-	_, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
-		seq, head, headMAC(key, seq, head))
-	return err
+	ids := make([]uuid.UUID, len(entries))
+	timestamps := make([]time.Time, len(entries))
+	rows := make([]chainRow, len(entries))
+	results := tx.SendBatch(ctx, inserts)
+	for i := range entries {
+		if err := results.QueryRow().Scan(append([]any{&ids[i], &timestamps[i]}, rows[i].targets()...)...); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	if err := results.Close(); err != nil {
+		return err
+	}
+
+	head := chain.headHash
+	prevs := make([][]byte, len(entries))
+	sums := make([][]byte, len(entries))
+	for i := range rows {
+		// As chainColumns reads prev_hash back
+		link := hex.EncodeToString(head)
+		rows[i].fields[fieldPrevHash] = &link
+		prevs[i], head = head, rowMAC(key, rows[i].fields)
+		sums[i] = head
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE audit_logs a SET prev_hash = u.prev_hash, hash = u.hash
+		FROM unnest($1::uuid[], $2::bytea[], $3::bytea[]) AS u(id, prev_hash, hash)
+		WHERE a.id = u.id`, ids, prevs, sums); err != nil {
+		return err
+	}
+	seq := chain.headSeq + int64(len(entries))
+	if _, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
+		seq, head, headMAC(key, seq, head)); err != nil {
+		return err
+	}
+	for i, entry := range entries {
+		entry.ID, entry.Timestamp = ids[i], timestamps[i]
+	}
+	return nil
 }
 
-// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
-// the caller to store: the entry is hashed as Postgres returns it.
-func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
-	var row chainRow
-	var id uuid.UUID
-	var timestamp time.Time
-	err := tx.QueryRow(ctx, `
-		INSERT INTO audit_logs (
-			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
-			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
-			seq, prev_hash
-		)
-		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		RETURNING id, timestamp, `+chainColumns,
+const insertSQL = `
+	INSERT INTO audit_logs (
+		id, timestamp, user_id, organization_id, vault_id, environment_id, action,
+		resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
+		seq, prev_hash
+	)
+	VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+	RETURNING id, timestamp, ` + chainColumns
+
+// insertArgs are the parameters of insertSQL.
+func insertArgs(entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) []any {
+	return []any{
 		entry.ID,
 		entry.Timestamp,
 		nullableUser(entry.UserID),
@@ -185,7 +214,17 @@ func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, 
 		entry.ServiceTokenID,
 		seq,
 		prev,
-	).Scan(append([]any{&id, &timestamp}, row.targets()...)...)
+	}
+}
+
+// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
+// the caller to store: the entry is hashed as Postgres returns it.
+func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
+	var row chainRow
+	var id uuid.UUID
+	var timestamp time.Time
+	err := tx.QueryRow(ctx, insertSQL, insertArgs(entry, metadataJSON, seq, prev)...).
+		Scan(append([]any{&id, &timestamp}, row.targets()...)...)
 	if err != nil {
 		return uuid.Nil, time.Time{}, nil, err
 	}
