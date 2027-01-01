@@ -19,7 +19,15 @@ Plain and specific. Name the thing and what happens to it. Say what is not prote
 - Not independently audited. One maintainer.
 - The audit log records access and can be checked for tampering with `keys verify-audit`. It does not prevent tampering, and it cannot notice an older copy of the database unless the head was noted outside it.
 - Names, descriptions and labels are not encrypted.
-- Two-factor login is optional and cannot be required. There is no single sign-on.
+- Two-factor login is off until the person turns it on for their account. An organization can require it. There is no single sign-on.
+- That requirement covers people, not service tokens. A service token keeps working even if the person who made it is blocked.
+
+## When a team requires two-factor login
+"Team" here is an organization.
+- **The owner** decides. Only an owner can turn the requirement on or off, and can turn it on only while their own account uses two-factor login. It is off by default, and both changes are in the audit log.
+- **A blocked member** is someone in that team without two-factor login, whatever their role, including an owner who later turns their own off. They cannot read or change anything that belongs to the team, and lists that cover several teams leave it out. They keep their role and their other teams. They can still log in, see which team requires it, accept invitations, change their password and log out.
+- **The way back** is Settings, Turn On Two-Factor Login. Access returns as soon as it is on, without a new login. If the server's operator turns two-factor login off for someone who lost their authenticator, that person is blocked until they set it up again.
+- **Service tokens** are the exception, and the console says so beside the setting: requiring two-factor login does not protect against a leaked token.
 
 ## Modes
 - Console: operate. Density, scanning and keyboard come first.
