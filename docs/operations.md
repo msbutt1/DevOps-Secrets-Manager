@@ -202,6 +202,10 @@ an overlapping deploy or against a database restored for it, the database refuse
 continue sessions for accounts that use two-factor login, so their owners get an error there
 instead of being let in with a password.
 
+A version from before organizations could require two-factor login does not enforce it, and does
+not refuse actions when the audit log fails. Stop the old API before the new one starts where you
+can, and turn the requirement on only after the upgrade has finished.
+
 ## Error reports
 
 Off by default. To hear about crashes, create a project in [Sentry](https://sentry.io) (or a
@@ -224,6 +228,23 @@ bodies or query strings. One process sends at most 30 reports a minute, and up t
 app crashes. Anyone can call the endpoint those use, so a stranger can send made-up reports of the
 same shape. Without a DSN, web app
 crashes still appear in the API's log as `web app error`.
+
+## When the audit log cannot be written
+
+Every change, sign-in and value release is committed with its audit entry. If the entry cannot be
+written, the API answers 503 `audit_unavailable`, changes nothing and returns no value. In practice
+the service is then read-only and nobody can sign in, so treat it as an outage.
+
+1. Read the API's logs for `failed to append audit log` or `Audit log chain is not usable`.
+2. Run `keys verify-audit`. It says which entry or record is wrong.
+3. A database that is down, full or locked: fix the database. Writes resume by themselves.
+4. Entries without a number after a deploy: see
+   [Entries written during a deploy](#entries-written-during-a-deploy).
+5. An altered or removed chain record: find out who could write to the database, then restore a
+   backup taken before the change.
+
+A 500 `outcome_unknown` means the connection was lost while saving. The change and its entry are
+either both there or both absent: check before repeating it.
 
 ## Checking the audit log
 
@@ -310,6 +331,9 @@ Worth watching beyond uptime:
 - Certificate expiry, and the `Dependency scan` workflow's weekly run
 
 ## Two-factor lockouts
+
+Where an organization requires two-factor login, `keys disable-mfa` also blocks that person from
+the organization until they set it up again (`org_mfa_required`).
 
 Someone who has lost both their authenticator and their recovery codes cannot log in, and a
 password reset does not turn two-factor login off. Confirm out of band that the request really

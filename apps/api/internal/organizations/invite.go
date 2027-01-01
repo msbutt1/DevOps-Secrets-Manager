@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/email"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
@@ -94,8 +93,6 @@ type InviteService interface {
 	// ClaimForNewUser runs inside the registration transaction: it checks the invitation is open
 	// and addressed to email, adds the new user to the organization and marks it accepted.
 	ClaimForNewUser(ctx context.Context, tx storage.Querier, token, email string, userID uuid.UUID) (*Invite, error)
-	// RecordAccepted audits an invitation claimed during registration, after the transaction commits.
-	RecordAccepted(ctx context.Context, invite *Invite, userID uuid.UUID)
 }
 
 type inviteService struct {
@@ -116,48 +113,62 @@ func (s *inviteService) Create(ctx context.Context, callerID, orgID uuid.UUID, a
 	if len(address) < 3 || len(address) > 255 || !strings.Contains(address, "@") || strings.ContainsAny(address, " \r\n") {
 		return nil, false, ErrInvalidEmail
 	}
-	org, err := s.orgs.GetForUser(ctx, orgID, callerID)
+	org, err := managerOf(ctx, s.orgs, callerID, orgID)
 	if err != nil {
 		return nil, false, err
 	}
-	if !policy.OrgRoleAllows(org.Role, policy.ActionOrgManage) || (role == policy.RoleOwner && org.Role != policy.RoleOwner) {
+	if role == policy.RoleOwner && org.Role != policy.RoleOwner {
 		return nil, false, ErrForbidden
-	}
-
-	var exists bool
-	if err := s.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM user_organizations uo JOIN users u ON u.id = uo.user_id
-		               WHERE uo.organization_id = $1 AND u.email = $2)`, orgID, address).Scan(&exists); err != nil {
-		return nil, false, fmt.Errorf("failed to check membership: %w", err)
-	}
-	if exists {
-		return nil, false, ErrAlreadyMember
 	}
 
 	token, err := newInviteToken()
 	if err != nil {
 		return nil, false, err
 	}
-	// Re-inviting replaces the previous open invitation, so the old link stops working.
-	if _, err := s.db.Exec(ctx, `
-		UPDATE organization_invites SET revoked_at = now()
-		WHERE organization_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL`, orgID, address); err != nil {
-		return nil, false, fmt.Errorf("failed to replace previous invitation: %w", err)
-	}
-	var id uuid.UUID
-	err = s.db.QueryRow(ctx, `
-		INSERT INTO organization_invites (organization_id, email, role, token_hash, invited_by, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		orgID, address, role, HashInviteToken(token), callerID, time.Now().Add(InviteTTL)).Scan(&id)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, false, fmt.Errorf("an invitation was created at the same time; try again: %w", err)
+	var inv *Invite
+	err = s.audit.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		// One invitation at a time for the organization, so that replacing one cannot race
+		if err := s.orgs.WithTx(tx).Lock(ctx, orgID); err != nil {
+			return nil, err
 		}
-		return nil, false, fmt.Errorf("failed to create invitation: %w", err)
-	}
+		var exists bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM user_organizations uo JOIN users u ON u.id = uo.user_id
+			               WHERE uo.organization_id = $1 AND u.email = $2)`, orgID, address).Scan(&exists); err != nil {
+			return nil, fmt.Errorf("failed to check membership: %w", err)
+		}
+		if exists {
+			return nil, ErrAlreadyMember
+		}
 
-	inv, err := scanInvite(s.db.QueryRow(ctx, inviteSelect+` WHERE i.id = $1`, id))
+		// Re-inviting replaces the previous open invitation, so the old link stops working.
+		replaced, err := tx.Exec(ctx, `
+			UPDATE organization_invites SET revoked_at = now()
+			WHERE organization_id = $1 AND email = $2 AND accepted_at IS NULL AND revoked_at IS NULL`, orgID, address)
+		if err != nil {
+			return nil, fmt.Errorf("failed to replace previous invitation: %w", err)
+		}
+		var id uuid.UUID
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO organization_invites (organization_id, email, role, token_hash, invited_by, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			orgID, address, role, HashInviteToken(token), callerID, time.Now().Add(InviteTTL)).Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to create invitation: %w", err)
+		}
+		if inv, err = scanInvite(tx.QueryRow(ctx, inviteSelect+` WHERE i.id = $1`, id)); err != nil {
+			return nil, err
+		}
+
+		metadata := map[string]interface{}{"role": role}
+		if replaced.RowsAffected() > 0 {
+			metadata["replaced"] = true
+		}
+		return []audit.Event{{
+			UserID: callerID, Action: audit.ActionInviteCreated,
+			TargetType: "invite", TargetID: &inv.ID, TargetName: address,
+			OrganizationID: &orgID, Metadata: metadata,
+		}}, nil
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -172,21 +183,12 @@ func (s *inviteService) Create(ctx context.Context, callerID, orgID uuid.UUID, a
 		s.logger.ErrorContext(ctx, "failed to send invitation email", slog.String("invite_id", inv.ID.String()), slog.Any("error", err))
 	}
 
-	_ = s.audit.Record(ctx, audit.Event{
-		UserID: callerID, Action: audit.ActionInviteCreated,
-		TargetType: "invite", TargetID: &inv.ID, TargetName: address,
-		OrganizationID: &orgID, Metadata: map[string]interface{}{"role": role},
-	})
 	return inv, emailSent, nil
 }
 
 func (s *inviteService) ListOpen(ctx context.Context, callerID, orgID uuid.UUID) ([]*Invite, error) {
-	org, err := s.orgs.GetForUser(ctx, orgID, callerID)
-	if err != nil {
+	if _, err := managerOf(ctx, s.orgs, callerID, orgID); err != nil {
 		return nil, err
-	}
-	if !policy.OrgRoleAllows(org.Role, policy.ActionOrgManage) {
-		return nil, ErrForbidden
 	}
 	rows, err := s.db.Query(ctx, inviteSelect+` WHERE i.organization_id = $1 AND `+openInvite+` ORDER BY i.created_at DESC`, orgID)
 	if err != nil {
@@ -205,29 +207,26 @@ func (s *inviteService) ListOpen(ctx context.Context, callerID, orgID uuid.UUID)
 }
 
 func (s *inviteService) Revoke(ctx context.Context, callerID, orgID, inviteID uuid.UUID) error {
-	org, err := s.orgs.GetForUser(ctx, orgID, callerID)
-	if err != nil {
+	if _, err := managerOf(ctx, s.orgs, callerID, orgID); err != nil {
 		return err
 	}
-	if !policy.OrgRoleAllows(org.Role, policy.ActionOrgManage) {
-		return ErrForbidden
-	}
-	var address string
-	err = s.db.QueryRow(ctx, `
-		UPDATE organization_invites i SET revoked_at = now()
-		WHERE i.id = $1 AND i.organization_id = $2 AND `+openInvite+`
-		RETURNING i.email`, inviteID, orgID).Scan(&address)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrInviteNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("failed to revoke invitation: %w", err)
-	}
-	_ = s.audit.Record(ctx, audit.Event{
-		UserID: callerID, Action: audit.ActionInviteRevoked,
-		TargetType: "invite", TargetID: &inviteID, TargetName: address, OrganizationID: &orgID,
+	return s.audit.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		var address string
+		err := tx.QueryRow(ctx, `
+			UPDATE organization_invites i SET revoked_at = now()
+			WHERE i.id = $1 AND i.organization_id = $2 AND `+openInvite+`
+			RETURNING i.email`, inviteID, orgID).Scan(&address)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrInviteNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to revoke invitation: %w", err)
+		}
+		return []audit.Event{{
+			UserID: callerID, Action: audit.ActionInviteRevoked,
+			TargetType: "invite", TargetID: &inviteID, TargetName: address, OrganizationID: &orgID,
+		}}, nil
 	})
-	return nil
 }
 
 func (s *inviteService) findOpen(ctx context.Context, q storage.Querier, token string, lock bool) (*Invite, error) {
@@ -271,46 +270,42 @@ func (s *inviteService) claim(ctx context.Context, q storage.Querier, inv *Invit
 	return nil
 }
 
-func (s *inviteService) RecordAccepted(ctx context.Context, inv *Invite, userID uuid.UUID) {
-	_ = s.audit.Record(ctx, audit.Event{
+// AcceptedEvent is the entry for an accepted invitation, to commit together with the claim.
+func AcceptedEvent(inv *Invite, userID uuid.UUID) audit.Event {
+	return audit.Event{
 		UserID: userID, Action: audit.ActionInviteAccepted,
 		TargetType: "invite", TargetID: &inv.ID, TargetName: inv.Email,
 		OrganizationID: &inv.OrganizationID, Metadata: map[string]interface{}{"role": inv.Role},
-	})
+	}
 }
 
 func (s *inviteService) Accept(ctx context.Context, callerID uuid.UUID, token string) (*Organization, error) {
-	pool, ok := s.db.(interface {
-		Begin(context.Context) (pgx.Tx, error)
+	var org *Organization
+	err := s.audit.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		inv, err := s.findOpen(ctx, tx, token, true)
+		if err != nil {
+			return nil, err
+		}
+		var callerEmail string
+		if err := tx.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, callerID).Scan(&callerEmail); err != nil {
+			return nil, err
+		}
+		if users.NormalizeEmail(callerEmail) != inv.Email {
+			return nil, ErrInviteEmailMismatch
+		}
+		if err := s.claim(ctx, tx, inv, callerID); err != nil {
+			return nil, err
+		}
+		// Blocked or not: accepting is allowed, and the answer says which it is
+		if org, err = s.orgs.WithTx(tx).GetForUser(ctx, inv.OrganizationID, callerID); err != nil {
+			return nil, err
+		}
+		return []audit.Event{AcceptedEvent(inv, callerID)}, nil
 	})
-	if !ok {
-		return nil, errors.New("invite service needs a database that supports transactions")
-	}
-	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
-
-	inv, err := s.findOpen(ctx, tx, token, true)
-	if err != nil {
-		return nil, err
-	}
-	var callerEmail string
-	if err := tx.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, callerID).Scan(&callerEmail); err != nil {
-		return nil, err
-	}
-	if users.NormalizeEmail(callerEmail) != inv.Email {
-		return nil, ErrInviteEmailMismatch
-	}
-	if err := s.claim(ctx, tx, inv, callerID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	s.RecordAccepted(ctx, inv, callerID)
-	return s.orgs.GetForUser(ctx, inv.OrganizationID, callerID)
+	return org, nil
 }
 
 func (s *inviteService) ClaimForNewUser(ctx context.Context, tx storage.Querier, token, address string, userID uuid.UUID) (*Invite, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 )
 
 // Prefix marks service tokens so they can be told apart from user JWTs.
@@ -65,17 +66,25 @@ type Service interface {
 	List(ctx context.Context, envID uuid.UUID) ([]*Token, error)
 	Get(ctx context.Context, id uuid.UUID) (*Token, error)
 	Revoke(ctx context.Context, id uuid.UUID) error
-	// Authenticate returns the token for a plaintext value if it is valid, and records its use.
+	// Find returns the token for a plaintext value if it is valid.
+	Find(ctx context.Context, plaintext string) (*Token, error)
+	// Authenticate is Find that also records the use.
 	Authenticate(ctx context.Context, plaintext string) (*Token, error)
+	// WithTx returns a service that works in the transaction.
+	WithTx(tx pgx.Tx) Service
 }
 
 type service struct {
-	pool *pgxpool.Pool
+	pool storage.Querier
 }
 
 // NewService creates the service token service.
 func NewService(pool *pgxpool.Pool) Service {
 	return &service{pool: pool}
+}
+
+func (s *service) WithTx(tx pgx.Tx) Service {
+	return &service{pool: tx}
 }
 
 const tokenSelect = `
@@ -167,7 +176,7 @@ func (s *service) Revoke(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (s *service) Authenticate(ctx context.Context, plaintext string) (*Token, error) {
+func (s *service) Find(ctx context.Context, plaintext string) (*Token, error) {
 	if !strings.HasPrefix(plaintext, Prefix) {
 		return nil, ErrInvalidToken
 	}
@@ -179,8 +188,21 @@ func (s *service) Authenticate(ctx context.Context, plaintext string) (*Token, e
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE service_tokens SET last_used_at = now() WHERE id = $1`, t.ID); err != nil {
+	return t, nil
+}
+
+func (s *service) Authenticate(ctx context.Context, plaintext string) (*Token, error) {
+	t, err := s.Find(ctx, plaintext)
+	if err != nil {
+		return nil, err
+	}
+	// The token may be revoked or expire between the lookup and here
+	tag, err := s.pool.Exec(ctx, `UPDATE service_tokens t SET last_used_at = now() WHERE t.id = $1 AND `+activeToken, t.ID)
+	if err != nil {
 		return nil, fmt.Errorf("failed to record token use: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrInvalidToken
 	}
 	return t, nil
 }

@@ -80,6 +80,7 @@ export function createState() {
   const organization = {
     id: newId(),
     name: "Alex Morgan's Organization",
+    require_mfa: false,
     created_at: daysFromNow(-200),
     updated_at: daysFromNow(-200),
   };

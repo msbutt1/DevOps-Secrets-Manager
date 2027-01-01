@@ -110,7 +110,7 @@ export const InvitePage = () => {
               <p className="text-win-small text-warning mr-auto self-center">
                 You are logged in as {user?.email}. Log out and use {invite.email}.
               </p>
-              <Button onClick={() => logout()}>Log Out</Button>
+              <Button onClick={() => void logout().catch(() => undefined)}>Log Out</Button>
             </>
           )}
           {!isAuthenticated && invite.accountExists && (

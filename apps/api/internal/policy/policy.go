@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 )
@@ -55,7 +56,55 @@ var (
 	// ErrVaultNotFound is returned when the vault does not exist, is deleted, or the user
 	// has no access to it. The two cases are deliberately indistinguishable to callers.
 	ErrVaultNotFound = errors.New("vault not found")
+	// ErrOrgMFARequired is matched by OrgMFARequiredError
+	ErrOrgMFARequired = errors.New("the organization requires two-factor login")
 )
+
+// OrgMFARequiredError is returned to a member who has a role but is blocked, in an
+// organization that requires it.
+type OrgMFARequiredError struct {
+	OrganizationID   uuid.UUID
+	OrganizationName string
+}
+
+func (e *OrgMFARequiredError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrOrgMFARequired, e.OrganizationName)
+}
+
+// Is makes errors.Is(err, ErrOrgMFARequired) hold.
+func (e *OrgMFARequiredError) Is(target error) bool { return target == ErrOrgMFARequired }
+
+type sessionKey struct{}
+
+// WithSession records the session the caller's access token belongs to.
+func WithSession(ctx context.Context, sessionID uuid.UUID) context.Context {
+	return context.WithValue(ctx, sessionKey{}, sessionID)
+}
+
+// Session returns the session recorded by WithSession, or uuid.Nil, which no organization that
+// requires two-factor login accepts.
+func Session(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(sessionKey{}).(uuid.UUID)
+	return id
+}
+
+// blockedCondition is true when the organization o blocks the member given as placeholder userArg
+// in the session given as placeholder sessionArg: it requires two-factor login and either the
+// member has none (an unconfirmed setup does not count) or the session has been revoked or has expired, as turning
+// two-factor login on does to every other session.
+func blockedCondition(userArg, sessionArg string) string {
+	return "(o.require_mfa AND NOT (EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = " + userArg +
+		" AND m.enabled_at IS NOT NULL) AND EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.token_family = " + sessionArg +
+		" AND s.user_id = " + userArg + " AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP)))"
+}
+
+// BlockedOrganizationsSQL selects the organization_id of every organization that blocks the user
+// given as placeholder userArg, e.g. "$1", in the session given as sessionArg (see Session), for
+// lists to leave out.
+func BlockedOrganizationsSQL(userArg, sessionArg string) string {
+	return "SELECT bo.organization_id FROM user_organizations bo JOIN organizations o ON o.id = bo.organization_id" +
+		" WHERE bo.user_id = " + userArg + " AND " + blockedCondition(userArg, sessionArg)
+}
 
 // Permissions are the capabilities a vault role grants. They mirror ROLE_PERMISSIONS in
 // apps/web/src/types/api.ts, which the web app uses to show or hide controls.
@@ -146,7 +195,8 @@ func EffectiveVaultRole(vaultRole, orgRole string) string {
 // PolicyService defines the interface for RBAC policy enforcement
 type PolicyService interface {
 	// VaultRole returns the caller's effective role on a vault, or ErrVaultNotFound when the
-	// vault does not exist or the caller has no access to it.
+	// vault does not exist or the caller has no access to it. A caller with a role who is blocked
+	// gets an OrgMFARequiredError, here and from the other methods.
 	VaultRole(ctx context.Context, userID, vaultID uuid.UUID) (string, error)
 
 	// CanOnVault checks a vault-scoped action. It returns ErrVaultNotFound when the caller

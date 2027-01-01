@@ -145,6 +145,15 @@ export const AUDIT_ACTIONS = [
   { value: 'user.mfa_disabled', label: 'Two-Factor Turned Off' },
   { value: 'user.mfa_recovery_used', label: 'Recovery Code Used' },
   { value: 'user.mfa_recovery_codes_replaced', label: 'Recovery Codes Replaced' },
+  { value: 'org.mfa_requirement_enabled', label: 'Two-factor login required' },
+  { value: 'org.mfa_requirement_disabled', label: 'Two-factor login no longer required' },
+  { value: 'user.registered', label: 'Account created' },
+  { value: 'user.email_verified', label: 'Email verified' },
+  { value: 'user.verification_requested', label: 'Verification email requested' },
+  { value: 'user.password_reset_requested', label: 'Password reset requested' },
+  { value: 'user.logged_out', label: 'Logged out' },
+  { value: 'user.session_refreshed', label: 'Session continued' },
+  { value: 'user.mfa_setup_started', label: 'Two-factor setup started' },
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]['value'];
@@ -187,3 +196,4 @@ export type VaultKeyRotation = Schema<'VaultKeyRotation'>;
 
 // API Error
 export type ApiError = Schema<'Error'>;
+export type ForbiddenApiError = Schema<'ForbiddenError'>;

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // EnvironmentService defines the interface for environment operations
@@ -14,6 +15,8 @@ type EnvironmentService interface {
 	ListEnvironmentsByVault(ctx context.Context, vaultID uuid.UUID) ([]*Environment, error)
 	UpdateEnvironment(ctx context.Context, envID uuid.UUID, name string, description *string) (*Environment, error)
 	DeleteEnvironment(ctx context.Context, envID uuid.UUID) error
+	// WithTx returns a service bound to the transaction.
+	WithTx(tx pgx.Tx) EnvironmentService
 }
 
 type environmentService struct {
@@ -103,4 +106,9 @@ func (s *environmentService) DeleteEnvironment(ctx context.Context, envID uuid.U
 	}
 
 	return nil
+}
+
+// WithTx returns a service that works in the transaction.
+func (s *environmentService) WithTx(tx pgx.Tx) EnvironmentService {
+	return &environmentService{environmentRepo: s.environmentRepo.WithTx(tx)}
 }

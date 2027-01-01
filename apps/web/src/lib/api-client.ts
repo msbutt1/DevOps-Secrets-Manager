@@ -46,7 +46,7 @@ import type {
   HealthStatus,
   HealthMap,
   VaultKeyRotation,
-  ApiError,
+  ForbiddenApiError,
 } from '@/types/api';
 import { toCamelCase, toSnakeCase } from './case-transform';
 
@@ -67,16 +67,43 @@ export class ApiRequestError extends Error {
     message: string,
     readonly code: string,
     readonly status: number,
+    readonly organization?: ForbiddenApiError['organization'],
   ) {
     super(message);
     this.name = 'ApiRequestError';
   }
 }
 
+export const isAuditOutcomeError = (error: unknown): error is ApiRequestError =>
+  error instanceof ApiRequestError &&
+  (error.code === 'audit_unavailable' || error.code === 'outcome_unknown');
+
+type OrganizationIdentity = NonNullable<ForbiddenApiError['organization']>;
+const organizationBlockedListeners = new Set<(organization: OrganizationIdentity) => void>();
+
+export const onOrganizationBlocked = (listener: (organization: OrganizationIdentity) => void) => {
+  organizationBlockedListeners.add(listener);
+  return () => {
+    organizationBlockedListeners.delete(listener);
+  };
+};
+
+async function readApiError(response: Response): Promise<ApiRequestError> {
+  const body: Partial<ForbiddenApiError> = (await response.json().catch(() => null)) ?? {};
+  const organization = body.error === 'org_mfa_required' ? body.organization : undefined;
+  return new ApiRequestError(
+    body.message ?? 'An unexpected error occurred',
+    body.error ?? 'unknown_error',
+    response.status,
+    organization,
+  );
+}
+
 // The access token lives only in memory. The refresh token is an HttpOnly cookie set by the
 // API, so scripts on the page (including injected ones) can never read it.
 let accessToken: string | null = null;
 let refreshPromise: Promise<AuthTokens> | null = null;
+let sessionGeneration = 0;
 
 // Event emitter for auth state changes
 type AuthEventListener = (isAuthenticated: boolean) => void;
@@ -99,6 +126,7 @@ export const setTokens = (tokens: AuthTokens) => {
 
 // Clear tokens (called on logout)
 export const clearTokens = () => {
+  sessionGeneration++;
   accessToken = null;
   refreshPromise = null;
   notifyAuthChange(false);
@@ -131,32 +159,39 @@ async function apiFetch<T>(endpoint: string, options: RequestInit = {}, retry = 
   }
 
   const hadSession = !!accessToken;
+  const generation = sessionGeneration;
   const response = await transport(endpoint, {
     ...transformedOptions,
     headers,
     credentials: 'include',
   });
+  options.signal?.throwIfAborted();
 
   // Handle 401 on an authenticated request - the access token expired, so refresh and retry
-  if (response.status === 401 && retry && hadSession) {
+  if (response.status === 401 && retry && hadSession && generation === sessionGeneration) {
     try {
       await refreshAccessToken();
       return apiFetch<T>(endpoint, options, false);
     } catch (error) {
       // Only an answer that says the session is over ends it; a busy or restarting server does not
       if (!(error instanceof SessionEndedError)) throw error;
-      clearTokens();
+      if (generation === sessionGeneration) clearTokens();
       throw error;
     }
   }
 
   if (!response.ok) {
-    const error: Partial<ApiError> = await response.json().catch(() => ({}));
-    throw new ApiRequestError(
-      error.message ?? 'An unexpected error occurred',
-      error.error ?? 'unknown_error',
-      response.status,
-    );
+    const error = await readApiError(response);
+    const { organization } = error;
+    if (
+      organization &&
+      hadSession &&
+      generation === sessionGeneration &&
+      !options.signal?.aborted
+    ) {
+      organizationBlockedListeners.forEach((listener) => listener(organization));
+    }
+    throw error;
   }
 
   // Handle empty responses
@@ -197,6 +232,7 @@ async function refreshAccessToken(): Promise<AuthTokens> {
     return refreshPromise;
   }
 
+  const generation = sessionGeneration;
   refreshPromise = (async () => {
     let response = await postRefresh();
     if (response.status === 401) {
@@ -206,10 +242,11 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       response = await postRefresh();
     }
     if (!response.ok) {
-      const { error } = (await response.json().catch(() => ({}))) as Partial<ApiError>;
-      if (isSessionOver(response.status, error)) {
+      const error = await readApiError(response);
+      if (isSessionOver(response.status, error.code)) {
         throw new SessionEndedError();
       }
+      if (isAuditOutcomeError(error)) throw error;
       throw new ApiRequestError(
         'The server is busy or restarting. Try again in a moment.',
         'unavailable',
@@ -217,10 +254,11 @@ async function refreshAccessToken(): Promise<AuthTokens> {
       );
     }
     const tokens = toCamelCase<AuthTokens>(await response.json());
+    if (generation !== sessionGeneration) throw new SessionEndedError();
     setTokens(tokens);
     return tokens;
   })().finally(() => {
-    refreshPromise = null;
+    if (generation === sessionGeneration) refreshPromise = null;
   });
 
   return refreshPromise;
@@ -278,13 +316,14 @@ export const authApi = {
 
   logout: async (): Promise<void> => {
     try {
-      await apiFetch('/auth/logout', {
-        method: 'POST',
-        body: '{}',
-      });
-    } finally {
-      clearTokens();
+      // Logout uses the refresh cookie directly. A refused logout should never rotate it.
+      await apiFetch('/auth/logout', { method: 'POST', body: '{}' }, false);
+    } catch (error) {
+      if (!(error instanceof ApiRequestError && isSessionOver(error.status, error.code))) {
+        throw error;
+      }
     }
+    clearTokens();
   },
 
   // Reading can safely be given up and tried again
@@ -327,7 +366,8 @@ export const authApi = {
 
 // ============ ORGANIZATIONS API ============
 export const orgsApi = {
-  list: (): Promise<Organization[]> => apiFetch<Organization[]>('/orgs'),
+  list: (signal?: AbortSignal): Promise<Organization[]> =>
+    apiFetch<Organization[]>('/orgs', { signal }),
 
   get: (id: string): Promise<Organization> => apiFetch<Organization>(`/orgs/${id}`),
 
@@ -378,7 +418,8 @@ export const vaultsApi = {
     return apiFetch<Vault[]>(`/vaults${orgQuery(organizationId)}`);
   },
 
-  get: (id: string): Promise<Vault> => apiFetch<Vault>(`/vaults/${id}`),
+  get: (id: string, signal?: AbortSignal): Promise<Vault> =>
+    apiFetch<Vault>(`/vaults/${id}`, { signal }),
 
   create: (data: VaultCreateRequest): Promise<Vault> =>
     apiFetch<Vault>('/vaults', {

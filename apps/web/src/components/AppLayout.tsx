@@ -20,6 +20,7 @@ interface AppLayoutProps {
   actions?: ReactNode;
   /** Totals, as equal cells of a status strip */
   status?: ReactNode[];
+  wideOrganizationSwitcher?: boolean;
   children: ReactNode;
 }
 
@@ -33,6 +34,7 @@ export const AppLayout = ({
   description,
   actions,
   status,
+  wideOrganizationSwitcher = false,
   children,
 }: AppLayoutProps) => {
   const { user, logout } = useAuth();
@@ -57,7 +59,9 @@ export const AppLayout = ({
       <a href="#content" className="skip-link">
         Skip to content
       </a>
-      <header className="win-border-raised bg-background flex w-full items-center gap-1 px-1 py-[2px]">
+      <header
+        className={`win-border-raised bg-background flex w-full items-center gap-1 px-1 py-[2px] ${wideOrganizationSwitcher ? 'flex-wrap sm:flex-nowrap' : ''}`}
+      >
         <span className="flex items-center gap-2 px-1 font-semibold whitespace-nowrap">
           <Mark size={16} />
           <span className="sm:hidden lg:inline">Vault Console</span>
@@ -82,14 +86,14 @@ export const AppLayout = ({
           })}
         </nav>
         <div className="flex-1" />
-        <OrganizationSwitcher />
+        <OrganizationSwitcher fullWidth={wideOrganizationSwitcher} />
         {user && (
           <span className="hidden xl:inline truncate max-w-[220px] px-2 text-muted-foreground">
             {user.email}
           </span>
         )}
         <button
-          className="win-input flex items-center gap-2 min-h-[26px] sm:hidden md:flex md:w-[180px] text-muted-foreground"
+          className={`win-input flex items-center gap-2 min-h-[26px] sm:hidden md:w-[180px] text-muted-foreground ${wideOrganizationSwitcher ? 'lg:flex' : 'md:flex'}`}
           onClick={() => setRunning(true)}
         >
           <Search size={12} strokeWidth={1.5} aria-hidden="true" />
@@ -98,7 +102,7 @@ export const AppLayout = ({
         </button>
         <Button
           className="!min-w-0 !px-2 min-h-[26px] hidden sm:flex shrink-0 items-center gap-1"
-          onClick={() => logout()}
+          onClick={() => void logout().catch(() => undefined)}
         >
           <LogOut size={12} strokeWidth={1.5} aria-hidden="true" />
           <span>Logout</span>
@@ -138,7 +142,10 @@ export const AppLayout = ({
         </div>
       </main>
 
-      <Taskbar onRun={() => setRunning(true)} onLogout={() => logout()} />
+      <Taskbar
+        onRun={() => setRunning(true)}
+        onLogout={() => void logout().catch(() => undefined)}
+      />
       {running && <RunDialog onClose={closeRun} />}
     </div>
   );

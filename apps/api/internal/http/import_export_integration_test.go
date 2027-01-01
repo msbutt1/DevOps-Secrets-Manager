@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"testing"
@@ -173,4 +174,18 @@ func TestCopySecretsBetweenEnvironments(t *testing.T) {
 	f.api.MustDo(http.StatusForbidden, "POST", "/envs/"+f.envID+"/copy-from", oncall.Token, copyBody(nil, true, true))
 	stranger := f.api.CreateUser("Stan Stranger")
 	f.api.MustDo(http.StatusNotFound, "POST", "/envs/"+f.envID+"/copy-from", stranger.Token, copyBody(nil, true, true))
+
+	// One copy writes at most 500 keys, also when the request names none.
+	large := f.createEnv(t, f.vaultID, "large")
+	pairs := make([]map[string]string, 500)
+	for i := range pairs {
+		pairs[i] = map[string]string{"key": fmt.Sprintf("BULK_%03d", i), "value": "v"}
+	}
+	f.api.MustDo(http.StatusOK, "POST", "/envs/"+large+"/import", f.owner.Token, map[string]any{"secrets": pairs})
+	all := map[string]any{"source_environment_id": large, "dry_run": true}
+	f.api.MustDo(http.StatusOK, "POST", "/envs/"+staging+"/copy-from", f.owner.Token, all)
+	f.createSecret(t, large, "ONE_TOO_MANY", "v")
+	f.api.MustDo(http.StatusBadRequest, "POST", "/envs/"+staging+"/copy-from", f.owner.Token, all)
+	all["dry_run"] = false
+	f.api.MustDo(http.StatusBadRequest, "POST", "/envs/"+staging+"/copy-from", f.owner.Token, all)
 }

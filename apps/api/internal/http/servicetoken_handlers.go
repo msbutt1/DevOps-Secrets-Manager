@@ -10,12 +10,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/environments"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/secrets"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/servicetokens"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/vaults"
 )
 
 // ServiceTokenResponse describes a service token without its secret value
@@ -117,17 +119,27 @@ func (h *ServiceTokenHandlers) HandleCreate(w http.ResponseWriter, r *http.Reque
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	token, plaintext, err := h.tokens.Create(r.Context(), env.ID, userID, req.Name, req.ExpiresInDays)
+	var token *servicetokens.Token
+	var plaintext string
+	err := h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		if _, err := vaults.Lock(ctx, tx, env.VaultID, vaults.LockKeyShare); err != nil {
+			return nil, err
+		}
+		var err error
+		if token, plaintext, err = h.tokens.WithTx(tx).Create(ctx, env.ID, userID, req.Name, req.ExpiresInDays); err != nil {
+			return nil, err
+		}
+		return []audit.Event{{
+			UserID: userID, Action: audit.ActionTokenCreated,
+			TargetType: "service_token", TargetID: &token.ID, TargetName: token.Name,
+			VaultID: &token.VaultID, EnvironmentID: &token.EnvironmentID,
+			Metadata: map[string]interface{}{"prefix": token.Prefix, "expires_at": token.ExpiresAt},
+		}}, nil
+	})
 	if err != nil {
 		h.handleError(w, r, err)
 		return
 	}
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: userID, Action: audit.ActionTokenCreated,
-		TargetType: "service_token", TargetID: &token.ID, TargetName: token.Name,
-		VaultID: &token.VaultID, EnvironmentID: &token.EnvironmentID,
-		Metadata: map[string]interface{}{"prefix": token.Prefix, "expires_at": token.ExpiresAt},
-	})
 	writeJSON(w, http.StatusCreated, CreatedServiceTokenResponse{ServiceTokenResponse: toServiceTokenResponse(token), Token: plaintext})
 }
 
@@ -169,15 +181,23 @@ func (h *ServiceTokenHandlers) HandleRevoke(w http.ResponseWriter, r *http.Reque
 	if _, ok := authorizeVault(w, r, h.policyService, claims.UserID, token.VaultID, policy.ActionTokenManage, "Service token", h.logPolicyError); !ok {
 		return
 	}
-	if err := h.tokens.Revoke(r.Context(), tokenID); err != nil {
+	err = h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		if _, err := vaults.Lock(ctx, tx, token.VaultID, vaults.LockKeyShare); err != nil {
+			return nil, err
+		}
+		if err := h.tokens.WithTx(tx).Revoke(ctx, tokenID); err != nil {
+			return nil, err
+		}
+		return []audit.Event{{
+			UserID: claims.UserID, Action: audit.ActionTokenRevoked,
+			TargetType: "service_token", TargetID: &token.ID, TargetName: token.Name,
+			VaultID: &token.VaultID, EnvironmentID: &token.EnvironmentID,
+		}}, nil
+	})
+	if err != nil {
 		h.handleError(w, r, err)
 		return
 	}
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: claims.UserID, Action: audit.ActionTokenRevoked,
-		TargetType: "service_token", TargetID: &token.ID, TargetName: token.Name,
-		VaultID: &token.VaultID, EnvironmentID: &token.EnvironmentID,
-	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -189,22 +209,46 @@ func (h *ServiceTokenHandlers) HandleTokenSecrets(w http.ResponseWriter, r *http
 		writeError(w, http.StatusUnauthorized, "unauthorized", "A service token is required (Authorization: Bearer "+servicetokens.Prefix+"...)")
 		return
 	}
-	token, err := h.tokens.Authenticate(r.Context(), plaintext)
-	if err != nil {
-		if errors.Is(err, servicetokens.ErrInvalidToken) {
-			writeError(w, http.StatusUnauthorized, "invalid_token", "Invalid, revoked or expired service token")
-			return
+	// The use of the token, the values read and the entry for it are one transaction
+	var token *servicetokens.Token
+	var values []secrets.KeyValue
+	err := h.auditService.Change(r.Context(), func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		tokens := h.tokens.WithTx(tx)
+		found, err := tokens.Find(ctx, plaintext)
+		if err != nil {
+			return nil, err
 		}
-		h.logger.ErrorContext(r.Context(), "Failed to authenticate service token", slog.Any("error", err))
-		writeError(w, http.StatusInternalServerError, "internal_error", "An unexpected error occurred")
-		return
-	}
-
-	values, err := h.secrets.ExportEnvironment(r.Context(), token.EnvironmentID, audit.Event{
-		ServiceTokenID: &token.ID,
-		Metadata:       map[string]interface{}{"via": "service_token", "token_prefix": token.Prefix},
+		if _, err := vaults.Lock(ctx, tx, found.VaultID, vaults.LockKeyShare); err != nil {
+			if errors.Is(err, vaults.ErrNotFound) {
+				return nil, servicetokens.ErrInvalidToken // deleted meanwhile
+			}
+			return nil, err
+		}
+		if token, err = tokens.Authenticate(ctx, plaintext); err != nil {
+			return nil, err
+		}
+		var event audit.Event
+		values, event, err = h.secrets.ExportTx(ctx, tx, token.EnvironmentID, audit.Event{
+			ServiceTokenID: &token.ID,
+			Metadata:       map[string]interface{}{"via": "service_token", "token_prefix": token.Prefix},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return []audit.Event{event}, nil
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case writeTxError(w, err):
+		return
+	case errors.Is(err, servicetokens.ErrInvalidToken):
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Invalid, revoked or expired service token")
+		return
+	case errors.Is(err, secrets.ErrKeyChanged) && !errors.Is(err, secrets.ErrUndecryptable):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "vault_busy", "The vault's encryption key is being rotated. Try again in a moment.")
+		return
+	default:
 		h.logger.ErrorContext(r.Context(), "Failed to export environment for service token", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "An unexpected error occurred")
 		return
@@ -218,7 +262,12 @@ func (h *ServiceTokenHandlers) HandleTokenSecrets(w http.ResponseWriter, r *http
 }
 
 func (h *ServiceTokenHandlers) handleError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeTxError(w, err) {
+		return
+	}
 	switch {
+	case errors.Is(err, vaults.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Environment not found")
 	case errors.Is(err, servicetokens.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Service token not found")
 	case errors.Is(err, servicetokens.ErrInvalidName), errors.Is(err, servicetokens.ErrInvalidExpiry):

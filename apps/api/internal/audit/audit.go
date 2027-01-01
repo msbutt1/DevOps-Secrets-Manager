@@ -52,6 +52,16 @@ const (
 	ActionMFADisabled              = "user.mfa_disabled"
 	ActionMFARecoveryUsed          = "user.mfa_recovery_used"
 	ActionMFARecoveryCodesReplaced = "user.mfa_recovery_codes_replaced"
+
+	ActionOrgMFARequirementEnabled  = "org.mfa_requirement_enabled"
+	ActionOrgMFARequirementDisabled = "org.mfa_requirement_disabled"
+	ActionUserRegistered            = "user.registered"
+	ActionEmailVerified             = "user.email_verified"
+	ActionVerificationRequested     = "user.verification_requested"
+	ActionPasswordResetRequested    = "user.password_reset_requested"
+	ActionLoggedOut                 = "user.logged_out"
+	ActionSessionRefreshed          = "user.session_refreshed"
+	ActionMFASetupStarted           = "user.mfa_setup_started"
 )
 
 // Actions lists every action the API records.
@@ -92,6 +102,15 @@ var Actions = []string{
 	ActionMFADisabled,
 	ActionMFARecoveryUsed,
 	ActionMFARecoveryCodesReplaced,
+	ActionOrgMFARequirementEnabled,
+	ActionOrgMFARequirementDisabled,
+	ActionUserRegistered,
+	ActionEmailVerified,
+	ActionVerificationRequested,
+	ActionPasswordResetRequested,
+	ActionLoggedOut,
+	ActionSessionRefreshed,
+	ActionMFASetupStarted,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID
@@ -156,7 +175,9 @@ type QueryFilters struct {
 // Repository defines the interface for audit log data access
 type Repository interface {
 	Append(ctx context.Context, entry *AuditEntry) error
-	// AppendTx appends an entry as the last step of tx, for a change that must not happen without it.
-	AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error
+	// AppendTx appends entries as the last step of tx, for a change that must not happen without them.
+	AppendTx(ctx context.Context, tx pgx.Tx, entries ...*AuditEntry) error
+	// Begin starts a transaction on the log's database.
+	Begin(ctx context.Context) (pgx.Tx, error)
 	Query(ctx context.Context, filters QueryFilters) ([]*AuditEntry, int, error)
 }

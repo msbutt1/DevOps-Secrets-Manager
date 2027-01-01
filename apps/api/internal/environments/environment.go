@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // Domain errors
@@ -34,4 +35,6 @@ type Repository interface {
 	ListByVaultID(ctx context.Context, vaultID uuid.UUID) ([]*Environment, error)
 	Update(ctx context.Context, environment *Environment) error
 	Delete(ctx context.Context, id uuid.UUID) error
+	// WithTx returns a repository bound to the transaction.
+	WithTx(tx pgx.Tx) Repository
 }

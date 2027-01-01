@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 )
 
 type postgresRepository struct {
@@ -50,26 +52,55 @@ func (r *postgresRepository) Append(ctx context.Context, entry *AuditEntry) erro
 	return nil
 }
 
-// AppendTx inserts an entry as part of tx, for a change that must not happen without it. The chain
-// stays locked until tx ends, so call it last. The entry must not name a vault: see appendAlone.
-func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entry *AuditEntry) error {
-	metadataJSON, err := marshalMetadata(entry)
-	if err != nil {
-		return err
+// AppendTx inserts entries as the last step of tx, for a change that must not happen without them.
+// The chain stays locked until tx ends, so commit straight away. The caller locks every vault the
+// entries name, with the other rows it changes, before this: see appendAlone. It never creates the
+// chain.
+func (r *postgresRepository) AppendTx(ctx context.Context, tx pgx.Tx, entries ...*AuditEntry) error {
+	metadata := make([][]byte, len(entries))
+	var vaults []uuid.UUID
+	for i, entry := range entries {
+		data, err := marshalMetadata(entry)
+		if err != nil {
+			return err
+		}
+		metadata[i] = data
+		if entry.VaultID != nil {
+			vaults = append(vaults, *entry.VaultID)
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, appendTimeout)
 	defer cancel()
+	// A no-op for a caller that holds its vaults already; otherwise the wait happens here, not
+	// while the chain is held.
+	if err := lockVaults(ctx, tx, vaults); err != nil {
+		return fmt.Errorf("failed to append audit log: %w", err)
+	}
 	chain, key, err := readLockedChain(ctx, tx, r.keyring)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errors.New("there is no audit chain yet (the API creates it when it starts)")
 	}
 	if err == nil {
-		err = appendTo(ctx, tx, chain, key, entry, metadataJSON)
+		err = appendTo(ctx, tx, chain, key, entries, metadata)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to append audit log: %w", err)
 	}
 	return nil
+}
+
+// Begin starts a transaction on the log's database, for a change and its entries.
+func (r *postgresRepository) Begin(ctx context.Context) (pgx.Tx, error) {
+	return r.pool.BeginTx(ctx, readCommitted)
+}
+
+// lockVaults takes the key share lock an entry naming a vault needs, in ascending ID order.
+func lockVaults(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`, ids)
+	return err
 }
 
 func marshalMetadata(entry *AuditEntry) ([]byte, error) {
@@ -90,52 +121,92 @@ func (r *postgresRepository) appendAlone(ctx context.Context, entry *AuditEntry,
 		if entry.VaultID == nil {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `SELECT 1 FROM vaults WHERE id = $1 FOR KEY SHARE`, entry.VaultID)
-		return err
+		return lockVaults(ctx, tx, []uuid.UUID{*entry.VaultID})
 	})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := appendTo(ctx, tx, chain, key, entry, metadataJSON); err != nil {
+	if err := appendTo(ctx, tx, chain, key, []*AuditEntry{entry}, [][]byte{metadataJSON}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-// appendTo adds an entry after the head of the chain, whose lock tx holds.
-func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entry *AuditEntry, metadataJSON []byte) error {
-	seq := chain.headSeq + 1
-	id, timestamp, sum, err := insertEntry(ctx, tx, key, entry, metadataJSON, seq, chain.headHash)
-	if err != nil {
+// appendTo adds entries, in order, after the head of the chain, whose lock tx holds, and moves the
+// head once. It takes the same number of round trips however many entries there are, as everyone
+// else who writes waits meanwhile. Entries are inserted without prev_hash first, because each one's
+// is the HMAC of the one before as Postgres returns it; the links and HMACs are then stored together.
+func appendTo(ctx context.Context, tx pgx.Tx, chain *chainRecord, key []byte, entries []*AuditEntry, metadata [][]byte) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	inserts := &pgx.Batch{}
+	for i, entry := range entries {
+		inserts.Queue(insertSQL, insertArgs(entry, metadata[i], chain.headSeq+int64(i)+1, nil)...)
+	}
+	ids := make([]uuid.UUID, len(entries))
+	timestamps := make([]time.Time, len(entries))
+	rows := make([]chainRow, len(entries))
+	results := tx.SendBatch(ctx, inserts)
+	for i := range entries {
+		if err := results.QueryRow().Scan(append([]any{&ids[i], &timestamps[i]}, rows[i].targets()...)...); err != nil {
+			_ = results.Close()
+			return err
+		}
+	}
+	if err := results.Close(); err != nil {
 		return err
 	}
 
-	_, err = tx.Exec(ctx, `
-		WITH sealed AS (UPDATE audit_logs SET hash = $2 WHERE id = $1)
-		UPDATE audit_chain SET head_seq = $3, head_hash = $2, head_mac = $4
-	`, id, sum, seq, headMAC(key, seq, sum))
+	head := chain.headHash
+	prevs := make([][]byte, len(entries))
+	sums := make([][]byte, len(entries))
+	for i := range rows {
+		// As chainColumns reads prev_hash back
+		link := hex.EncodeToString(head)
+		rows[i].fields[fieldPrevHash] = &link
+		prevs[i], head = head, rowMAC(key, rows[i].fields)
+		sums[i] = head
+	}
+	// A row left unlinked, or a head left behind, must not be committed, so both updates are counted
+	sealed, err := tx.Exec(ctx, `
+		UPDATE audit_logs a SET prev_hash = u.prev_hash, hash = u.hash
+		FROM unnest($1::uuid[], $2::bytea[], $3::bytea[]) AS u(id, prev_hash, hash)
+		WHERE a.id = u.id`, ids, prevs, sums)
 	if err != nil {
 		return err
 	}
-	entry.ID, entry.Timestamp = id, timestamp
+	if sealed.RowsAffected() != int64(len(entries)) {
+		return fmt.Errorf("sealed %d of %d audit entries", sealed.RowsAffected(), len(entries))
+	}
+	seq := chain.headSeq + int64(len(entries))
+	moved, err := tx.Exec(ctx, `UPDATE audit_chain SET head_seq = $1, head_hash = $2, head_mac = $3`,
+		seq, head, headMAC(key, seq, head))
+	if err != nil {
+		return err
+	}
+	if moved.RowsAffected() != 1 {
+		return errors.New("the audit chain's head did not move")
+	}
+	for i, entry := range entries {
+		entry.ID, entry.Timestamp = ids[i], timestamps[i]
+	}
 	return nil
 }
 
-// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
-// the caller to store: the entry is hashed as Postgres returns it.
-func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
-	var row chainRow
-	var id uuid.UUID
-	var timestamp time.Time
-	err := tx.QueryRow(ctx, `
-		INSERT INTO audit_logs (
-			id, timestamp, user_id, organization_id, vault_id, environment_id, action,
-			resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
-			seq, prev_hash
-		)
-		VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-		RETURNING id, timestamp, `+chainColumns,
+const insertSQL = `
+	INSERT INTO audit_logs (
+		id, timestamp, user_id, organization_id, vault_id, environment_id, action,
+		resource_type, resource_id, target_name, ip_address, user_agent, metadata, service_token_id,
+		seq, prev_hash
+	)
+	VALUES ($1, $2, $3, COALESCE($4, (SELECT organization_id FROM vaults WHERE id = $5)), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+	RETURNING id, timestamp, ` + chainColumns
+
+// insertArgs are the parameters of insertSQL.
+func insertArgs(entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) []any {
+	return []any{
 		entry.ID,
 		entry.Timestamp,
 		nullableUser(entry.UserID),
@@ -152,7 +223,17 @@ func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, 
 		entry.ServiceTokenID,
 		seq,
 		prev,
-	).Scan(append([]any{&id, &timestamp}, row.targets()...)...)
+	}
+}
+
+// insertEntry writes an entry at seq, after the one whose hash is prev, and returns its HMAC for
+// the caller to store: the entry is hashed as Postgres returns it.
+func insertEntry(ctx context.Context, tx pgx.Tx, key []byte, entry *AuditEntry, metadataJSON []byte, seq int64, prev []byte) (uuid.UUID, time.Time, []byte, error) {
+	var row chainRow
+	var id uuid.UUID
+	var timestamp time.Time
+	err := tx.QueryRow(ctx, insertSQL, insertArgs(entry, metadataJSON, seq, prev)...).
+		Scan(append([]any{&id, &timestamp}, row.targets()...)...)
 	if err != nil {
 		return uuid.Nil, time.Time{}, nil, err
 	}
@@ -182,6 +263,11 @@ func (r *postgresRepository) Query(ctx context.Context, filters QueryFilters) ([
 				JOIN user_organizations muo ON muo.organization_id = mv.organization_id AND muo.user_id = vm.user_id
 				WHERE vm.user_id = `+viewer+` AND vm.role IN ('owner', 'admin'))
 		)`)
+		// Nothing of an organization that blocks the viewer, their own actions there included.
+		// Older rows name only a vault or an environment; account events name none and stay.
+		conditions = append(conditions, `NOT COALESCE(COALESCE(a.organization_id, v.organization_id,
+			(SELECT ev.organization_id FROM vaults ev WHERE ev.id = e.vault_id))
+			IN (`+policy.BlockedOrganizationsSQL(viewer, arg(policy.Session(ctx)))+`), FALSE)`)
 	}
 	if filters.UserID != nil {
 		conditions = append(conditions, "a.user_id = "+arg(*filters.UserID))

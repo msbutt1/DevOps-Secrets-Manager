@@ -130,6 +130,30 @@ Radius 0. Hatching at 45 degrees means sealed. A dashed cell means something is 
 - **Re-encryption** (vault key rotation): the vault's own blocks, hatched while the server works because it reports no progress, then changed over in one sweep.
 - **Taskbar** (console): Start menu for navigation, recent vaults, clock. Run (Ctrl+K) goes to any page, vault or secret name.
 
+### Required two-factor login
+Two surfaces, built only from parts that exist: `Panel`, `Button`, `ConfirmDialog`, toast, the page window. No new tokens.
+
+**Owner setting** (Organization page, a groove of its own below the name and above Members)
+- Heading "Two-Factor Login" in `win-section` with the `ShieldCheck` icon, then one native checkbox, "Require two-factor login for everyone in {team}", as a label at least 24px high, 40px on coarse pointers.
+- Always visible under it, in `win-body`: "Service tokens are not people. They keep working without it."
+- Only owners get the checkbox. Everyone else reads "Required" or "Not required".
+- *Owner without their own two-factor login*: the checkbox is disabled and its label etched. Under it, tied by `aria-describedby`: "Turn on two-factor login for your own account first." with a link to Settings in `--info`.
+- *Turning on* opens `ConfirmDialog`: title "Require Two-Factor Login?", text "Anyone in {team} without two-factor login loses access to its vaults until they set it up. Service tokens keep working.", action "Require It". Cancel returns focus to the checkbox. *Turning off* asks nothing.
+- *Saving*: the old value stays and the checkbox is disabled, with "Saving..." as `role="status"`. The new value shows only once the server has confirmed it, with a toast.
+- *Failed*: the old value stays. The server's reason appears under the checkbox as `role="alert"`, `AlertTriangle` and `--warning`, until the next try. The checkbox is enabled again and keeps focus.
+
+**Blocked view** (any page that belongs to a team the person cannot open yet)
+- It replaces the content of the page's own window. Navigation, organization switcher, Logout and taskbar stay and work.
+- One sunken well on `--input`, laid out like `EmptyState`: `ShieldCheck` in `--muted-foreground`, heading "{team} requires two-factor login", text "Set it up for your account to open this team again. Your role has not changed, and your other teams are not affected.", and one button-styled link, "Set Up Two-Factor Login", to `/settings`.
+- No seal, padlock or hatching: those mean encryption. No red: nothing has failed.
+- It shows the team's name and nothing else about it. Counts, names and values loaded earlier are dropped, not dimmed.
+- Blocked teams stay in the switcher under their own name. A direct link into one shows this view with that team's name, whichever team is selected.
+- Focus moves to the heading when an open page becomes blocked. When the person used the switcher, focus stays there and the heading is announced as `role="status"`.
+- Once two-factor login is on, the pages open without logging in again.
+- Settings, accepting an invitation and logging out never show this view.
+
+**Widths.** 375px: the well fills the window, and the action and the switcher take the full width. 768px and 1280px: centred text at the `EmptyState` measure, action at its natural width. No sideways scroll at any of them. Order of focus: navigation, switcher, action, taskbar.
+
 ## Do's and Don'ts
 ### Do:
 - **Do** use one definition of "needs attention": expired, overdue or due soon, as the health map counts it.

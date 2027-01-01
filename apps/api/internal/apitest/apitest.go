@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/app"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/email"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/logging"
@@ -84,6 +85,10 @@ func start(t *testing.T, pool *pgxpool.Pool, recorder *EmailRecorder, opts Optio
 	keyring := opts.Keyring
 	if keyring == nil {
 		keyring = crypto.SingleKeyring(TestKEK)
+	}
+	// As at server startup. Some tests start on a damaged log, so a failure is not fatal.
+	if err := audit.EnsureChain(context.Background(), pool, keyring); err != nil {
+		t.Logf("audit chain: %v", err)
 	}
 	handler, err := app.New(pool, app.Config{
 		Keyring:   keyring,

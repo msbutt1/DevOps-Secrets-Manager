@@ -9,10 +9,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 )
 
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	pool storage.Querier
 }
 
 // NewPostgresRepository creates a new PostgreSQL-backed vault repository
@@ -20,6 +21,11 @@ func NewPostgresRepository(pool *pgxpool.Pool) Repository {
 	return &postgresRepository{
 		pool: pool,
 	}
+}
+
+// WithTx returns a repository that runs its queries in the transaction.
+func (r *postgresRepository) WithTx(tx pgx.Tx) Repository {
+	return &postgresRepository{pool: tx}
 }
 
 // Create inserts a new vault into the database
@@ -182,4 +188,39 @@ func (r *postgresRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	}
 
 	return nil
+}
+
+// LockMode is how strongly a transaction holds a vault.
+type LockMode string
+
+const (
+	// LockKeyShare is for work that only needs the vault to stay.
+	LockKeyShare LockMode = "FOR KEY SHARE"
+	// LockShare also keeps the data key from changing, for writing values.
+	LockShare LockMode = "FOR SHARE"
+	// LockWrite is for changing the vault or its members, one at a time.
+	LockWrite LockMode = "FOR NO KEY UPDATE"
+)
+
+// Lock takes a vault's row lock and returns it as it is once the lock is held. It is taken before
+// the rows of the vault and before the audit log. A wait of more than a few seconds, usually for a
+// key rotation, fails with lock_not_available (55P03).
+func Lock(ctx context.Context, tx pgx.Tx, id uuid.UUID, mode LockMode) (*Vault, error) {
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '4s'`); err != nil {
+		return nil, fmt.Errorf("set lock timeout: %w", err)
+	}
+	var vault Vault
+	err := tx.QueryRow(ctx, `
+		SELECT id, organization_id, name, description, encrypted_dek, kek_version, created_by, created_at, updated_at, deleted_at
+		FROM vaults
+		WHERE id = $1 AND deleted_at IS NULL `+string(mode), id).Scan(
+		&vault.ID, &vault.OrganizationID, &vault.Name, &vault.Description, &vault.EncryptedDEK,
+		&vault.KEKVersion, &vault.CreatedBy, &vault.CreatedAt, &vault.UpdatedAt, &vault.DeletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock vault: %w", err)
+	}
+	return &vault, nil
 }

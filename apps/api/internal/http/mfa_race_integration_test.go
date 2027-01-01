@@ -198,14 +198,19 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	enrolled, pending := enrol(t, api, "Audrey Audited"), api.CreateUser("Penny Pending")
 	secret := setupMFA(t, api, pending)
 	code := enrolled.code(t)
-	enrolled.exec(t, `UPDATE audit_chain SET head_mac = sha256('x')`) // nothing can be appended now
+	repair := breakAudit(t, api) // nothing can be appended now
 
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/enable", pending.Token,
+	failedEnable := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/enable", pending.Token,
 		map[string]string{"code": totp.Code(secret, totp.Step(time.Now()))})
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
+	failedRecovery := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/recovery-codes", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
-	api.MustDo(http.StatusInternalServerError, "POST", "/auth/mfa/disable", enrolled.Token,
+	failedDisable := api.MustDo(http.StatusServiceUnavailable, "POST", "/auth/mfa/disable", enrolled.Token,
 		map[string]string{"password": apitest.TestPassword, "code": code})
+	for _, resp := range []apitest.Response{failedEnable, failedRecovery, failedDisable} {
+		if got := errorCode(t, resp); got != "audit_unavailable" {
+			t.Errorf("broken audit chain returned %q, want audit_unavailable", got)
+		}
+	}
 
 	var on []uuid.UUID
 	rows, err := api.Pool.Query(context.Background(), `SELECT user_id FROM user_mfa WHERE enabled_at IS NOT NULL`)
@@ -217,7 +222,7 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	}
 	// A recovery code is not used up, and starts no session, without its entry either
 	before := liveSessions(t, api, enrolled.ID)
-	enrolled.mustLogin(t, http.StatusInternalServerError, "internal_error", enrolled.codes[0])
+	enrolled.mustLogin(t, http.StatusServiceUnavailable, "audit_unavailable", enrolled.codes[0])
 	var used int
 	if err := api.Pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM mfa_recovery_codes WHERE used_at IS NOT NULL`).Scan(&used); err != nil || used != 0 {
 		t.Fatalf("%d recovery codes used up, %v", used, err)
@@ -225,6 +230,7 @@ func TestTwoFactorChangesNeedTheirAuditEntry(t *testing.T) {
 	if n := liveSessions(t, api, enrolled.ID); n != before {
 		t.Fatalf("%d sessions, had %d", n, before)
 	}
+	repair()
 	enrolled.mustLogin(t, http.StatusOK, "", enrolled.code(t))
 }
 

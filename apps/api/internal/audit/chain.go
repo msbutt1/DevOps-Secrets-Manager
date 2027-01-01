@@ -325,8 +325,8 @@ func readLockedChain(ctx context.Context, tx pgx.Tx, keyring *crypto.Keyring) (*
 var readCommitted = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 
 // EnsureChain starts the chain if the database has none, sealing the entries already there, and
-// reports a chain that cannot be extended. The server calls it at startup; the first Append would
-// otherwise do it.
+// reports a chain that cannot be extended. The server calls it at startup; requests never start a
+// chain, so without it nothing audited can be done.
 func EnsureChain(ctx context.Context, pool *pgxpool.Pool, keyring *crypto.Keyring) error {
 	tx, _, _, err := lockChain(ctx, pool, keyring, nil)
 	if err != nil {

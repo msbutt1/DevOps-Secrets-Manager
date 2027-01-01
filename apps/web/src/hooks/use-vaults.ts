@@ -10,10 +10,11 @@ export const vaultKeys = {
 };
 
 // List vaults
-export function useVaults(organizationId?: string) {
+export function useVaults(organizationId?: string, enabled = true) {
   return useQuery({
     queryKey: vaultKeys.list(organizationId),
     queryFn: () => vaultsApi.list(organizationId),
+    enabled,
   });
 }
 

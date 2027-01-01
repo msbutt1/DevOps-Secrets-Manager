@@ -419,7 +419,7 @@ export interface paths {
     };
     /**
      * List organizations
-     * @description Organizations the caller belongs to, with their role, ordered by name.
+     * @description Organizations the caller belongs to, with their role, ordered by name. Never refused for missing two-factor login. An organization that blocks the caller has only `id`, `name`, `role`, `require_mfa` and `mfa_blocked`.
      */
     get: operations['listOrganizations'];
     put?: never;
@@ -447,8 +447,8 @@ export interface paths {
     options?: never;
     head?: never;
     /**
-     * Rename organization
-     * @description Requires the owner or admin role in the organization.
+     * Update organization
+     * @description Send `name`, `require_mfa`, or both. Renaming requires the owner or admin role. Only an owner can send `require_mfa`, and turning it on requires two-factor login on their own account. A blocked owner must enable two-factor login before changing either.
      */
     patch: operations['updateOrganization'];
     trace?: never;
@@ -794,8 +794,8 @@ export interface paths {
      * @description Creates keys that do not exist. With `overwrite`, existing keys get the new value unless it
      *     is the same (no new version is added then); otherwise they are skipped. With `dry_run`
      *     nothing is written and the response is a preview. Requires write permission. Each key is
-     *     written separately and audited as usual, and a real import adds one `env.imported` event;
-     *     if a write fails part-way, the keys before it stay imported.
+     *     audited as usual, and a real import adds one `env.imported` event. The whole import is one
+     *     change: if any write fails, no key is imported.
      */
     post: operations['importEnvironment'];
     delete?: never;
@@ -1174,6 +1174,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    ForbiddenError: {
+      /** @example org_mfa_required */
+      error: string;
+      message: string;
+      /** @description Only with `org_mfa_required` */
+      organization?: {
+        /** Format: uuid */
+        id: string;
+        name: string;
+      };
+    };
     ClientError: {
       /**
        * @description The error's type
@@ -1359,17 +1370,22 @@ export interface components {
     RecoveryCodes: {
       recovery_codes: string[];
     };
+    /** @description When `mfa_blocked` is true, the counts and dates are left out. */
     Organization: {
       /** Format: uuid */
       id: string;
       name: string;
       role: components['schemas']['Role'];
-      member_count: number;
-      vault_count: number;
+      /** @description Members need two-factor login */
+      require_mfa: boolean;
+      /** @description The caller is refused until they enable two-factor login */
+      mfa_blocked: boolean;
+      member_count?: number;
+      vault_count?: number;
       /** Format: date-time */
-      created_at: string;
+      created_at?: string;
       /** Format: date-time */
-      updated_at: string;
+      updated_at?: string;
     };
     Invite: {
       /** Format: uuid */
@@ -1425,8 +1441,11 @@ export interface components {
       /** @description Whether an account with the invited address exists (log in to accept) or not (register) */
       account_exists: boolean;
     };
+    /** @description At least one field is required. */
     UpdateOrganizationRequest: {
-      name: string;
+      name?: string;
+      /** @description Owner only */
+      require_mfa?: boolean;
     };
     OrganizationMember: {
       /** Format: uuid */
@@ -1746,7 +1765,16 @@ export interface components {
       | 'user.mfa_enabled'
       | 'user.mfa_disabled'
       | 'user.mfa_recovery_used'
-      | 'user.mfa_recovery_codes_replaced';
+      | 'user.mfa_recovery_codes_replaced'
+      | 'org.mfa_requirement_enabled'
+      | 'org.mfa_requirement_disabled'
+      | 'user.registered'
+      | 'user.email_verified'
+      | 'user.verification_requested'
+      | 'user.password_reset_requested'
+      | 'user.logged_out'
+      | 'user.session_refreshed'
+      | 'user.mfa_setup_started';
     AuditEvent: {
       /** Format: uuid */
       id: string;
@@ -1836,7 +1864,7 @@ export interface components {
     };
   };
   responses: {
-    /** @description Unexpected server error (`internal_error`); details are logged, never returned */
+    /** @description Unexpected server error (`internal_error`), or the database connection was lost while saving and the change may or may not have been made (`outcome_unknown`); details are logged, never returned */
     InternalError: {
       headers: {
         [name: string]: unknown;
@@ -1882,13 +1910,13 @@ export interface components {
         'application/json': components['schemas']['Error'];
       };
     };
-    /** @description The caller's role does not allow this action (`forbidden`) */
+    /** @description The caller's role does not allow this action (`forbidden`), or the organization requires two-factor login and the caller has not enabled it (`org_mfa_required`) */
     Forbidden: {
       headers: {
         [name: string]: unknown;
       };
       content: {
-        'application/json': components['schemas']['Error'];
+        'application/json': components['schemas']['ForbiddenError'];
       };
     };
     /** @description Not found, or the caller has no access to it (`not_found`) */
@@ -1900,9 +1928,10 @@ export interface components {
         'application/json': components['schemas']['Error'];
       };
     };
-    /** @description The vault's data key is being rotated (`vault_busy`). Safe to try again after `Retry-After` seconds. */
-    VaultBusy: {
+    /** @description Nothing was done. Either the audit log entry could not be written (`audit_unavailable`), or the vault is locked by other work, usually a data key rotation (`vault_busy`), and the request is safe to try again after `Retry-After` seconds. */
+    Unavailable: {
       headers: {
+        /** @description Sent with `vault_busy` only */
         'Retry-After'?: number;
         [name: string]: unknown;
       };
@@ -2024,6 +2053,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   verifyEmail: {
@@ -2060,6 +2090,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   resendVerification: {
@@ -2088,6 +2119,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   forgotPassword: {
@@ -2116,6 +2148,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   resetPassword: {
@@ -2156,6 +2189,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   login: {
@@ -2205,6 +2239,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   refreshTokens: {
@@ -2242,6 +2277,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   logout: {
@@ -2276,6 +2312,7 @@ export interface operations {
       };
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   getMe: {
@@ -2335,6 +2372,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listSessions: {
@@ -2381,6 +2419,7 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   revokeOtherSessions: {
@@ -2405,6 +2444,7 @@ export interface operations {
       };
       401: components['responses']['Unauthorized'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   setupMfa: {
@@ -2451,6 +2491,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   enableMfa: {
@@ -2497,6 +2538,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   disableMfa: {
@@ -2541,6 +2583,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   replaceMfaRecoveryCodes: {
@@ -2587,6 +2630,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listOrganizations: {
@@ -2633,6 +2677,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -2652,7 +2697,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Renamed */
+      /** @description Updated */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2665,8 +2710,18 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
+      /** @description Turning the requirement on without two-factor login on the caller's own account (`mfa_not_enabled`) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Error'];
+        };
+      };
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listOrganizationMembers: {
@@ -2691,6 +2746,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -2726,6 +2782,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   removeOrganizationMember: {
@@ -2752,6 +2809,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listInvites: {
@@ -2820,6 +2878,7 @@ export interface operations {
       };
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   revokeInvite: {
@@ -2846,6 +2905,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   lookupInvite: {
@@ -2938,6 +2998,7 @@ export interface operations {
       };
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listVaults: {
@@ -2963,6 +3024,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };
@@ -2994,6 +3056,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   getVault: {
@@ -3018,6 +3081,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3053,6 +3117,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   deleteVault: {
@@ -3078,6 +3143,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   rotateVaultKey: {
@@ -3105,6 +3171,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listEnvironments: {
@@ -3129,6 +3196,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3172,6 +3240,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   getEnvironment: {
@@ -3196,6 +3265,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3231,6 +3301,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   deleteEnvironment: {
@@ -3256,6 +3327,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listSecrets: {
@@ -3280,6 +3352,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3315,7 +3388,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   exportEnvironment: {
@@ -3346,7 +3419,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   importEnvironment: {
@@ -3388,8 +3461,9 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
+      429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   copySecrets: {
@@ -3406,7 +3480,7 @@ export interface operations {
         'application/json': {
           /** Format: uuid */
           source_environment_id: string;
-          /** @description Keys to copy; omit or leave empty to copy them all */
+          /** @description Keys to copy; omit or leave empty to copy them all, if there are at most 500 */
           keys?: string[];
           overwrite?: boolean;
           dry_run?: boolean;
@@ -3423,7 +3497,7 @@ export interface operations {
           'application/json': components['schemas']['ImportResult'];
         };
       };
-      /** @description Missing source, the same environment, a different vault, or no matching keys (`validation_failed`) */
+      /** @description Missing source, the same environment, a different vault, no matching keys, or more than 500 (`validation_failed`) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -3438,7 +3512,7 @@ export interface operations {
       413: components['responses']['PayloadTooLarge'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   listServiceTokens: {
@@ -3498,6 +3572,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   revokeServiceToken: {
@@ -3523,6 +3598,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   readTokenSecrets: {
@@ -3546,7 +3622,7 @@ export interface operations {
       401: components['responses']['Unauthorized'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   updateSecret: {
@@ -3579,7 +3655,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   deleteSecret: {
@@ -3605,6 +3681,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   revealSecret: {
@@ -3633,7 +3710,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   listSecretVersions: {
@@ -3658,6 +3735,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3689,7 +3767,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       429: components['responses']['TooManyRequests'];
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   restoreSecretVersion: {
@@ -3727,7 +3805,7 @@ export interface operations {
         };
       };
       500: components['responses']['InternalError'];
-      503: components['responses']['VaultBusy'];
+      503: components['responses']['Unavailable'];
     };
   };
   listMembers: {
@@ -3752,6 +3830,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
     };
@@ -3803,6 +3882,7 @@ export interface operations {
       409: components['responses']['Conflict'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   updateMember: {
@@ -3836,6 +3916,7 @@ export interface operations {
       404: components['responses']['NotFound'];
       413: components['responses']['PayloadTooLarge'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   removeMember: {
@@ -3862,6 +3943,7 @@ export interface operations {
       403: components['responses']['Forbidden'];
       404: components['responses']['NotFound'];
       500: components['responses']['InternalError'];
+      503: components['responses']['Unavailable'];
     };
   };
   listAuditEvents: {
@@ -3900,6 +3982,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };
@@ -3927,6 +4010,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };
@@ -3953,6 +4037,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };
@@ -3979,6 +4064,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };
@@ -4005,6 +4091,7 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthorized'];
+      403: components['responses']['Forbidden'];
       500: components['responses']['InternalError'];
     };
   };

@@ -1,4 +1,12 @@
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  ReactNode,
+} from 'react';
 import type { User, LoginRequest } from '@/types/api';
 import {
   ApiRequestError,
@@ -8,7 +16,9 @@ import {
   isAuthenticated as checkAuth,
   clearTokens,
   isSessionOver,
+  isAuditOutcomeError,
 } from '@/lib/api-client';
+import { toast } from '@/hooks/use-toast';
 
 /** How long to wait before asking a server that did not answer again; the last one repeats. */
 const RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000];
@@ -49,6 +59,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   const [isLoading, setIsLoading] = useState(true);
   const [isUnavailable, setIsUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pendingLogout = useRef<Promise<void> | null>(null);
 
   // Subscribe to auth changes
   useEffect(() => {
@@ -87,6 +98,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           clearTokens();
         } else {
           if (stopped) return;
+          setError(isAuditOutcomeError(err) ? err.message : null);
           setIsUnavailable(true);
           const delay = RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)];
           timer = setTimeout(() => void loadUser(attempt + 1), delay);
@@ -94,6 +106,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         }
       }
       clearTimeout(slow);
+      setError(null);
       setIsUnavailable(false);
       setIsLoading(false);
     };
@@ -123,14 +136,22 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   }, []);
 
-  const logout = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      await authApi.logout();
-    } finally {
-      setUser(null);
-      setIsLoading(false);
-    }
+  const logout = useCallback(() => {
+    if (pendingLogout.current) return pendingLogout.current;
+    pendingLogout.current = authApi
+      .logout()
+      .catch((err: unknown) => {
+        toast({
+          title: 'Could not log out',
+          description: err instanceof Error ? err.message : 'Please try again.',
+          variant: 'destructive',
+        });
+        throw err;
+      })
+      .finally(() => {
+        pendingLogout.current = null;
+      });
+    return pendingLogout.current;
   }, []);
 
   const refreshUser = useCallback(async () => {

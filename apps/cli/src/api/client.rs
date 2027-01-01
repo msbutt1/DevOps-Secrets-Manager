@@ -11,10 +11,6 @@ pub enum ApiError {
     #[error("Authentication failed: {0}")]
     AuthError(String),
 
-    /// The password was accepted and the account also needs a two-factor code.
-    #[error("Authentication failed: {0}")]
-    MfaRequired(String),
-
     #[error("{message} (HTTP {status})")]
     Api {
         status: u16,
@@ -29,6 +25,12 @@ pub enum ApiError {
     Other(#[from] anyhow::Error),
 }
 
+impl ApiError {
+    pub fn is_mfa_challenge(&self) -> bool {
+        matches!(self, Self::Api { status: 401, code, .. } if code == "mfa_required")
+    }
+}
+
 /// The API's error body: `{"error": "not_found", "message": "Vault not found"}`.
 #[derive(Deserialize)]
 struct ErrorBody {
@@ -36,6 +38,22 @@ struct ErrorBody {
     error: String,
     #[serde(default)]
     message: String,
+    organization: Option<ErrorOrganization>,
+}
+
+#[derive(Deserialize)]
+struct ErrorOrganization {
+    name: String,
+}
+
+pub const MFA_SETUP: &str =
+    "Turn on two-factor login in the console under account Settings, then try again.";
+
+#[derive(Deserialize)]
+struct OrganizationMembership {
+    name: String,
+    #[serde(default)]
+    mfa_blocked: bool,
 }
 
 // Request/Response structs
@@ -219,22 +237,29 @@ impl ApiClient {
 
     async fn error_from(response: reqwest::Response) -> ApiError {
         let status = response.status().as_u16();
-        let body = response.text().await.unwrap_or_default();
-        match serde_json::from_str::<ErrorBody>(&body) {
-            Ok(e) if !e.message.is_empty() => ApiError::Api {
-                status,
-                code: e.error,
-                message: e.message,
+        let (code, message, organization) = response
+            .json::<ErrorBody>()
+            .await
+            .map(|body| (body.error, body.message, body.organization))
+            .unwrap_or_default();
+        let message = match (status, code.as_str()) {
+            (403, "org_mfa_required") => match organization {
+                Some(team) => format!("{} requires two-factor login. {MFA_SETUP}", team.name),
+                None => format!("This team requires two-factor login. {MFA_SETUP}"),
             },
-            _ => ApiError::Api {
-                status,
-                code: String::new(),
-                message: if body.is_empty() {
-                    "Request failed".to_string()
-                } else {
-                    body
-                },
-            },
+            (503, "audit_unavailable") => {
+                "The audit log is unavailable. The server did not complete the request.".into()
+            }
+            (500, "outcome_unknown") => {
+                "The server could not confirm the outcome. Check whether the change was made before trying again.".into()
+            }
+            _ if message.is_empty() => "Request failed".into(),
+            _ => message,
+        };
+        ApiError::Api {
+            status,
+            code,
+            message,
         }
     }
 
@@ -258,13 +283,7 @@ impl ApiClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(match Self::error_from(response).await {
-                ApiError::Api { code, message, .. } if code == "mfa_required" => {
-                    ApiError::MfaRequired(message)
-                }
-                ApiError::Api { message, .. } => ApiError::AuthError(message),
-                other => other,
-            });
+            return Err(Self::error_from(response).await);
         }
 
         let login_response: LoginResponse = response.json().await?;
@@ -280,8 +299,7 @@ impl ApiClient {
         Ok(tokens)
     }
 
-    /// Revokes the stored refresh token on the server. Errors are ignored by callers: the local
-    /// tokens are cleared either way.
+    /// Revokes the stored refresh token on the server.
     pub async fn logout(&self) -> Result<(), ApiError> {
         let tokens = self.session_tokens().await?;
         let response = self
@@ -330,9 +348,16 @@ impl ApiClient {
             .await?;
 
         if !response.status().is_success() {
-            return Err(ApiError::AuthError(
-                "Your session has expired. Please run 'secrets login' again.".to_string(),
-            ));
+            let mut error = Self::error_from(response).await;
+            if let ApiError::Api {
+                status: 401,
+                message,
+                ..
+            } = &mut error
+            {
+                *message = "Your session has expired. Please run 'secrets login' again.".into();
+            }
+            return Err(error);
         }
 
         let refreshed: LoginResponse = response.json().await?;
@@ -419,6 +444,15 @@ impl ApiClient {
 
     pub async fn list_vaults(&self) -> Result<Vec<Vault>, ApiError> {
         self.get("/vaults").await
+    }
+
+    pub async fn blocked_team_names(&self) -> Result<Vec<String>, ApiError> {
+        let memberships: Vec<OrganizationMembership> = self.get("/orgs").await?;
+        Ok(memberships
+            .into_iter()
+            .filter(|membership| membership.mfa_blocked)
+            .map(|membership| membership.name)
+            .collect())
     }
 
     pub async fn list_environments(&self, vault_id: &str) -> Result<Vec<Environment>, ApiError> {
@@ -654,6 +688,127 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn team_enrollment_is_distinct_from_a_login_challenge() {
+        let server = MockServer::start().await;
+        let blocked = ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "error": "org_mfa_required",
+            "organization": {"id": "team-1", "name": "Acme"}
+        }));
+        Mock::given(method("GET"))
+            .and(path("/vaults/v1/envs"))
+            .respond_with(blocked.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/auth/login"))
+            .respond_with(blocked)
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = ApiClient::with_tokens(server.uri(), tokens_for(&server.uri()));
+        for err in [
+            client.list_environments("v1").await.unwrap_err(),
+            client
+                .login("a@example.test", "pw", None)
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(matches!(
+                &err,
+                ApiError::Api { status: 403, code, .. } if code == "org_mfa_required"
+            ));
+            assert!(!err.is_mfa_challenge());
+            assert!(err.to_string().contains("Acme requires two-factor login"));
+            assert!(err.to_string().contains("console under account Settings"));
+        }
+    }
+
+    #[tokio::test]
+    async fn audit_and_unknown_outcome_errors_withhold_values_and_login_tokens() {
+        for (status, code, guidance) in [
+            (503, "audit_unavailable", "audit log is unavailable"),
+            (500, "outcome_unknown", "Check whether the change was made"),
+        ] {
+            let server = MockServer::start().await;
+            let failure = ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                "error": code,
+                "value": "unexpected-value",
+                "access_token": "unexpected-access",
+                "refresh_token": "unexpected-refresh"
+            }));
+            for route in ["/auth/login", "/secrets/s1/reveal"] {
+                Mock::given(method("POST"))
+                    .and(path(route))
+                    .respond_with(failure.clone())
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+
+            let client = ApiClient::with_tokens(server.uri(), tokens_for(&server.uri()));
+            for err in [
+                client.reveal_secret("s1").await.unwrap_err(),
+                client
+                    .login("a@example.test", "pw", None)
+                    .await
+                    .unwrap_err(),
+            ] {
+                assert!(matches!(
+                    &err,
+                    ApiError::Api { status: actual, code: actual_code, .. }
+                        if *actual == status && actual_code == code
+                ));
+                assert!(err.to_string().contains(guidance), "{err}");
+                assert!(!err.to_string().contains("unexpected-"), "{err}");
+            }
+            assert_eq!(
+                client.session_tokens().await.unwrap().refresh_token,
+                "refresh-1"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_distinguishes_an_audit_outage_from_an_expired_session() {
+        for (status, code, guidance) in [
+            (503, "audit_unavailable", "audit log is unavailable"),
+            (401, "invalid_token", "Your session has expired"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/vaults"))
+                .and(header("authorization", "Bearer access-1"))
+                .respond_with(ResponseTemplate::new(401))
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/auth/refresh"))
+                .and(body_json(serde_json::json!({"refresh_token": "refresh-1"})))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(serde_json::json!({"error": code})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+
+            let client = ApiClient::with_tokens(server.uri(), tokens_for(&server.uri()));
+            let err = client.list_vaults().await.unwrap_err();
+            assert!(matches!(
+                &err,
+                ApiError::Api { status: actual, code: actual_code, .. }
+                    if *actual == status && actual_code == code
+            ));
+            assert!(err.to_string().contains(guidance), "{err}");
+            let tokens = client.session_tokens().await.unwrap();
+            assert_eq!(tokens.access_token, "access-1");
+            assert_eq!(tokens.refresh_token, "refresh-1");
+        }
+    }
+
+    #[tokio::test]
     async fn delete_secret_sends_delete() {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
@@ -697,7 +852,7 @@ mod tests {
             .login("a@example.test", "pw", None)
             .await
             .unwrap_err();
-        assert!(matches!(err, ApiError::MfaRequired(_)), "{err}");
+        assert!(err.is_mfa_challenge(), "{err}");
         let tokens = client
             .login("a@example.test", "pw", Some("AAAA-BBBB"))
             .await

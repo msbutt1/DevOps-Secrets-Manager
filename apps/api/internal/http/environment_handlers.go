@@ -10,12 +10,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/environments"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/validate"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/vaults"
 )
 
 // Request DTOs
@@ -91,13 +93,14 @@ func (h *EnvironmentHandlers) HandleCreateEnvironment(w http.ResponseWriter, r *
 	}
 
 	// Create environment
-	environment, err := h.environmentService.CreateEnvironment(r.Context(), vaultID, req.Name, req.Description)
+	environment, err := h.change(r.Context(), claims.UserID, vaultID, audit.ActionEnvCreated,
+		func(ctx context.Context, service environments.EnvironmentService) (*environments.Environment, error) {
+			return service.CreateEnvironment(ctx, vaultID, req.Name, req.Description)
+		})
 	if err != nil {
 		h.handleEnvironmentError(w, r, err)
 		return
 	}
-
-	h.record(r, claims.UserID, audit.ActionEnvCreated, environment)
 
 	h.respondJSON(w, http.StatusCreated, h.toEnvironmentResponse(environment))
 }
@@ -208,13 +211,14 @@ func (h *EnvironmentHandlers) HandleUpdateEnvironment(w http.ResponseWriter, r *
 	}
 
 	// Update environment
-	updatedEnvironment, err := h.environmentService.UpdateEnvironment(r.Context(), envID, req.Name, req.Description)
+	updatedEnvironment, err := h.change(r.Context(), claims.UserID, environment.VaultID, audit.ActionEnvUpdated,
+		func(ctx context.Context, service environments.EnvironmentService) (*environments.Environment, error) {
+			return service.UpdateEnvironment(ctx, envID, req.Name, req.Description)
+		})
 	if err != nil {
 		h.handleEnvironmentError(w, r, err)
 		return
 	}
-
-	h.record(r, claims.UserID, audit.ActionEnvUpdated, updatedEnvironment)
 
 	h.respondJSON(w, http.StatusOK, h.toEnvironmentResponse(updatedEnvironment))
 }
@@ -248,23 +252,44 @@ func (h *EnvironmentHandlers) HandleDeleteEnvironment(w http.ResponseWriter, r *
 	}
 
 	// Delete environment
-	if err := h.environmentService.DeleteEnvironment(r.Context(), envID); err != nil {
+	_, err = h.change(r.Context(), claims.UserID, environment.VaultID, audit.ActionEnvDeleted,
+		func(ctx context.Context, service environments.EnvironmentService) (*environments.Environment, error) {
+			current, err := service.GetEnvironment(ctx, envID)
+			if err != nil {
+				return nil, err
+			}
+			return current, service.DeleteEnvironment(ctx, envID)
+		})
+	if err != nil {
 		h.handleEnvironmentError(w, r, err)
 		return
 	}
 
-	h.record(r, claims.UserID, audit.ActionEnvDeleted, environment)
-
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// record writes an environment audit event; the audit service logs failures itself.
-func (h *EnvironmentHandlers) record(r *http.Request, userID uuid.UUID, action string, env *environments.Environment) {
-	_ = h.auditService.Record(r.Context(), audit.Event{
-		UserID: userID, Action: action,
-		TargetType: "environment", TargetID: &env.ID, TargetName: env.Name,
-		VaultID: &env.VaultID, EnvironmentID: &env.ID,
+// change applies one change to an environment of the vault and commits it with its entry.
+func (h *EnvironmentHandlers) change(ctx context.Context, userID, vaultID uuid.UUID, action string,
+	apply func(ctx context.Context, service environments.EnvironmentService) (*environments.Environment, error)) (*environments.Environment, error) {
+	var env *environments.Environment
+	err := h.auditService.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		if _, err := vaults.Lock(ctx, tx, vaultID, vaults.LockKeyShare); err != nil {
+			return nil, err
+		}
+		var err error
+		if env, err = apply(ctx, h.environmentService.WithTx(tx)); err != nil {
+			return nil, err
+		}
+		return []audit.Event{{
+			UserID: userID, Action: action,
+			TargetType: "environment", TargetID: &env.ID, TargetName: env.Name,
+			VaultID: &env.VaultID, EnvironmentID: &env.ID,
+		}}, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return env, nil
 }
 
 // logPolicyError logs a failed permission lookup
@@ -287,7 +312,12 @@ func (h *EnvironmentHandlers) toEnvironmentResponse(environment *environments.En
 
 // handleEnvironmentError maps environment service errors to appropriate HTTP responses
 func (h *EnvironmentHandlers) handleEnvironmentError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeTxError(w, err) {
+		return
+	}
 	switch {
+	case errors.Is(err, vaults.ErrNotFound):
+		h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")
 	case errors.Is(err, environments.ErrNotFound):
 		h.respondError(w, http.StatusNotFound, "not_found", "Environment not found")
 	case errors.Is(err, environments.ErrDuplicate):

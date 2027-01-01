@@ -1,5 +1,6 @@
 import { NAV_ITEMS } from '@/lib/navigation';
-import { useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AppLayout } from '@/components/AppLayout';
 import { Button, Input, Panel, Select } from '@/components/win95';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -16,11 +17,12 @@ import {
   useOrganizations,
   useRemoveOrganizationMember,
   useRenameOrganization,
+  useRequireOrganizationMfa,
   useRevokeInvite,
   useUpdateOrganizationMember,
 } from '@/hooks/use-organizations';
-import { Mail, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
-import type { OrganizationMember, OrganizationRole } from '@/types/api';
+import { AlertTriangle, Mail, Pencil, Plus, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import type { Organization, OrganizationMember, OrganizationRole } from '@/types/api';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 
 const ROLE_OPTIONS: { value: OrganizationRole; label: string }[] = [
@@ -35,6 +37,101 @@ const formatDate = (value: string | null) =>
   value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'Never';
 
 const describeError = (err: unknown) => (err instanceof Error ? err.message : 'An error occurred');
+
+const TeamTwoFactorSetting = ({ org, enrolled }: { org: Organization; enrolled: boolean }) => {
+  const { toast } = useToast();
+  const update = useRequireOrganizationMfa(org.id);
+  const [confirming, setConfirming] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const helpId = useId();
+  const owner = org.role === 'owner';
+  const required = !!org.requireMfa;
+  const needsEnrollment = !required && !enrolled;
+  const disabled = needsEnrollment || update.isPending;
+
+  // Disabling the box while it saves drops focus in a browser, so put it back afterwards
+  useLayoutEffect(() => {
+    if (update.isError || (update.isSuccess && document.activeElement === document.body)) {
+      input.current?.focus();
+    }
+  }, [update.isError, update.isSuccess]);
+
+  const save = (requireMfa: boolean) => {
+    setConfirming(false);
+    update.mutate(requireMfa, {
+      onSuccess: () =>
+        toast({
+          title: requireMfa ? 'Two-factor login required' : 'Two-factor login no longer required',
+        }),
+    });
+  };
+
+  return (
+    <Panel>
+      <div className="flex items-center gap-2 mb-2">
+        <ShieldCheck size={14} strokeWidth={1.5} aria-hidden="true" />
+        <h2 className="text-win-section">Two-Factor Login</h2>
+      </div>
+      {owner ? (
+        <>
+          <label
+            className={`flex items-center gap-2 min-h-[24px] [@media(pointer:coarse)]:min-h-[40px] text-win-body ${disabled ? 'text-muted-foreground [text-shadow:1px_1px_0_hsl(var(--border-light))]' : ''}`}
+          >
+            <input
+              ref={input}
+              type="checkbox"
+              checked={required}
+              disabled={disabled}
+              aria-describedby={needsEnrollment ? helpId : undefined}
+              onChange={(event) => {
+                update.reset();
+                if (event.target.checked) {
+                  input.current?.focus();
+                  setConfirming(true);
+                } else {
+                  save(false);
+                }
+              }}
+            />
+            <span>Require two-factor login for everyone in {org.name}</span>
+          </label>
+          {needsEnrollment && (
+            <p id={helpId} className="text-win-body">
+              Turn on two-factor login for your own account first.{' '}
+              <Link to="/settings" className="text-info underline">
+                Go to Settings
+              </Link>
+            </p>
+          )}
+          {update.isPending && (
+            <p role="status" className="text-win-body">
+              Saving...
+            </p>
+          )}
+          {update.isError && (
+            <p role="alert" className="flex items-start gap-2 text-win-body text-warning">
+              <AlertTriangle size={14} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
+              {describeError(update.error)}
+            </p>
+          )}
+          <ConfirmDialog
+            isOpen={confirming}
+            title="Require Two-Factor Login?"
+            message={`Anyone in ${org.name} without two-factor login loses access to its vaults until they set it up. Service tokens keep working.`}
+            confirmLabel="Require It"
+            onConfirm={() => save(true)}
+            onCancel={() => setConfirming(false)}
+          />
+        </>
+      ) : (
+        <p className="text-win-body font-semibold">{required ? 'Required' : 'Not required'}</p>
+      )}
+      <p className="mt-1 text-win-body">
+        Service tokens are not people. They keep working without it.
+      </p>
+    </Panel>
+  );
+};
 
 export const OrganizationPage = () => {
   useDocumentTitle('Organization');
@@ -62,6 +159,7 @@ export const OrganizationPage = () => {
   const layout = {
     title: 'Organization',
     icon: NAV_ITEMS.find((item) => item.path === '/organization')!.icon,
+    wideOrganizationSwitcher: true,
   };
 
   const roleOptions = useMemo(
@@ -200,14 +298,16 @@ export const OrganizationPage = () => {
       }
     >
       <div className="space-y-win-sm">
+        <TeamTwoFactorSetting key={org.id} org={org} enrolled={!!user?.mfaEnabled} />
         {/* Members */}
         <Panel>
           <div className="flex items-center gap-2 mb-2">
             <Users size={14} strokeWidth={1.5} />
             <h2 className="text-win-section font-semibold">Members</h2>
             <span className="text-win-small text-muted-foreground">
-              {members.length} {members.length === 1 ? 'person' : 'people'} · {org.vaultCount}{' '}
-              {org.vaultCount === 1 ? 'vault' : 'vaults'}
+              {members.length} {members.length === 1 ? 'person' : 'people'}
+              {org.vaultCount !== undefined &&
+                ` · ${org.vaultCount} ${org.vaultCount === 1 ? 'vault' : 'vaults'}`}
             </span>
           </div>
           <div

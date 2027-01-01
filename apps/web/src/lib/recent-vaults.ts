@@ -28,8 +28,10 @@ export function forgetVault(id: string) {
   if (recent.some((v) => v.id === id)) set(recent.filter((v) => v.id !== id));
 }
 
+export const clearRecentVaults = () => set([]);
+
 onAuthChange((authenticated) => {
-  if (!authenticated) set([]);
+  if (!authenticated) clearRecentVaults();
 });
 
 export const useRecentVaults = () =>

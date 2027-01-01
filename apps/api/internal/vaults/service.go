@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 )
 
@@ -15,6 +16,8 @@ type VaultService interface {
 	ListVaults(ctx context.Context, orgID uuid.UUID) ([]*Vault, error)
 	UpdateVault(ctx context.Context, vaultID uuid.UUID, name string, description *string) (*Vault, error)
 	DeleteVault(ctx context.Context, vaultID uuid.UUID) error
+	// WithTx returns a service bound to the transaction.
+	WithTx(tx pgx.Tx) VaultService
 }
 
 type vaultService struct {
@@ -113,4 +116,9 @@ func (s *vaultService) DeleteVault(ctx context.Context, vaultID uuid.UUID) error
 	}
 
 	return nil
+}
+
+// WithTx returns a service that works in the transaction.
+func (s *vaultService) WithTx(tx pgx.Tx) VaultService {
+	return &vaultService{vaultRepo: s.vaultRepo.WithTx(tx), keyring: s.keyring}
 }

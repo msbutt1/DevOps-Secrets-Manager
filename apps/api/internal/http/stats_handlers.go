@@ -14,19 +14,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/validate"
 )
 
 // accessibleVaultsCTE selects the IDs of live vaults user $1 can access, limited to organization
-// $2 when it is not NULL: vaults they are a
+// $2 when it is not NULL, for the session $3 (policy.Session): vaults they are a
 // member of while still in the vault's organization, and every vault in organizations they own
-// or administer. It matches policy.EffectiveVaultRole.
-const accessibleVaultsCTE = `
+// or administer. It matches policy.EffectiveVaultRole. Organizations that block the user under their
+// two-factor requirement are left out, so no count, limit or page ever includes them.
+var accessibleVaultsCTE = `
 	accessible AS (
 		SELECT v.id, v.organization_id FROM vaults v
 		JOIN user_organizations uo ON uo.organization_id = v.organization_id AND uo.user_id = $1
 		WHERE v.deleted_at IS NULL
 		  AND ($2::uuid IS NULL OR v.organization_id = $2::uuid)
+		  AND v.organization_id NOT IN (` + policy.BlockedOrganizationsSQL("$1", "$3") + `)
 		  AND (uo.role IN ('owner', 'admin')
 		       OR EXISTS (SELECT 1 FROM vault_members vm WHERE vm.vault_id = v.id AND vm.user_id = $1))
 	)`
@@ -73,7 +76,7 @@ func (h *StatsHandlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -89,14 +92,14 @@ func (h *StatsHandlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 			COUNT(DISTINCT e.id),
 			COUNT(s.id),
 			COUNT(s.id) FILTER (WHERE s.expires_at <= now()),
-			COUNT(s.id) FILTER (WHERE s.expires_at > now() AND s.expires_at <= now() + $3::interval),
+			COUNT(s.id) FILTER (WHERE s.expires_at > now() AND s.expires_at <= now() + $4::interval),
 			COUNT(s.id) FILTER (WHERE s.rotation_interval_days > 0
 				AND COALESCE(s.last_rotated_at, s.created_at) + make_interval(days => s.rotation_interval_days) <= now())
 		FROM accessible a
 		LEFT JOIN environments e ON e.vault_id = a.id AND e.deleted_at IS NULL
 		LEFT JOIN secrets s ON s.environment_id = e.id AND s.deleted_at IS NULL
 	`
-	if err := h.db.QueryRow(r.Context(), secretsQuery, claims.UserID, orgFilter, expiringSoonWindow).Scan(
+	if err := h.db.QueryRow(r.Context(), secretsQuery, claims.UserID, orgFilter, policy.Session(r.Context()), expiringSoonWindow).Scan(
 		&stats.Vaults, &stats.Environments, &stats.Secrets,
 		&stats.SecretsExpired, &stats.SecretsExpiringSoon, &stats.SecretsRotationOverdue,
 	); err != nil {
@@ -118,10 +121,10 @@ func (h *StatsHandlers) HandleStats(w http.ResponseWriter, r *http.Request) {
 		SELECT COUNT(*),
 			COUNT(*) FILTER (WHERE EXISTS (
 				SELECT 1 FROM audit_logs al
-				WHERE al.user_id = p.user_id AND al.action = 'login.success' AND al.timestamp > now() - $3::interval))
+				WHERE al.user_id = p.user_id AND al.action = 'login.success' AND al.timestamp > now() - $4::interval))
 		FROM people p
 	`
-	if err := h.db.QueryRow(r.Context(), usersQuery, claims.UserID, orgFilter, activeUserWindow).Scan(&stats.Users, &stats.ActiveUsers); err != nil {
+	if err := h.db.QueryRow(r.Context(), usersQuery, claims.UserID, orgFilter, policy.Session(r.Context()), activeUserWindow).Scan(&stats.Users, &stats.ActiveUsers); err != nil {
 		h.logger.ErrorContext(r.Context(), "Failed to compute user statistics", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load statistics")
 		return
@@ -161,7 +164,7 @@ func (h *StatsHandlers) HandleAlerts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -189,7 +192,7 @@ func (h *StatsHandlers) HandleAlerts(w http.ResponseWriter, r *http.Request) {
 			FROM secret_rows WHERE expires_at <= now()
 			UNION ALL
 			SELECT 'secret_expiring', 2, vault_id, vault_name, env_name, secret_id::text, key_name, expires_at
-			FROM secret_rows WHERE expires_at > now() AND expires_at <= now() + $3::interval
+			FROM secret_rows WHERE expires_at > now() AND expires_at <= now() + $4::interval
 			UNION ALL
 			SELECT 'rotation_overdue', 2, vault_id, vault_name, env_name, secret_id::text, key_name, rotation_due
 			FROM secret_rows WHERE rotation_due <= now()
@@ -203,14 +206,14 @@ func (h *StatsHandlers) HandleAlerts(w http.ResponseWriter, r *http.Request) {
 			JOIN users u ON u.id = vm.user_id
 			WHERE u.id <> $1 AND NOT EXISTS (
 				SELECT 1 FROM audit_logs al
-				WHERE al.user_id = u.id AND al.action = 'login.success' AND al.timestamp > now() - $4::interval)
+				WHERE al.user_id = u.id AND al.action = 'login.success' AND al.timestamp > now() - $5::interval)
 		)
 		SELECT type, vault_id, vault_name, env_name, target_id, target_name, due_at
 		FROM alerts
 		ORDER BY rank, due_at NULLS FIRST, vault_name, target_name
-		LIMIT $5
+		LIMIT $6
 	`
-	rows, err := h.db.Query(r.Context(), query, claims.UserID, orgFilter, alertExpiringWindow, inactiveMemberWindow, maxAlerts)
+	rows, err := h.db.Query(r.Context(), query, claims.UserID, orgFilter, policy.Session(r.Context()), alertExpiringWindow, inactiveMemberWindow, maxAlerts)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "Failed to load alerts", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load alerts")
@@ -252,6 +255,42 @@ func describeAlert(a Alert) (severity, message string) {
 		}
 		return "low", a.TargetName + " has not logged in for over 90 days"
 	}
+}
+
+// organizationScope is organizationFilter for a list that also refuses a member the named
+// organization blocks.
+func (h *StatsHandlers) organizationScope(w http.ResponseWriter, r *http.Request, userID uuid.UUID) (*uuid.UUID, bool) {
+	orgFilter, ok := organizationFilter(w, r)
+	if !ok || refuseBlockedOrganization(w, r, policy.NewPolicyService(h.db), h.logger, userID, orgFilter) {
+		return nil, false
+	}
+	return orgFilter, true
+}
+
+// refuseBlockedOrganization answers a request that names an organization the caller is a blocked
+// member of, and reports whether it did. Outsiders are not refused: they get an empty list.
+func refuseBlockedOrganization(w http.ResponseWriter, r *http.Request, ps policy.PolicyService, logger *slog.Logger, userID uuid.UUID, orgID *uuid.UUID) bool {
+	if orgID == nil {
+		return false
+	}
+	_, err := ps.GetUserRole(r.Context(), userID, *orgID)
+	return refuseBlocked(w, r, logger, err)
+}
+
+// refuseBlocked answers a role lookup that says the caller is blocked, or that failed, and reports
+// whether it did. Having no role is not a refusal here.
+func refuseBlocked(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) bool {
+	var blocked *policy.OrgMFARequiredError
+	switch {
+	case err == nil, errors.Is(err, policy.ErrNoRole), errors.Is(err, policy.ErrVaultNotFound):
+		return false
+	case errors.As(err, &blocked):
+		writeOrgMFARequired(w, blocked)
+	default:
+		logger.ErrorContext(r.Context(), "Failed to check permissions", slog.Any("error", err))
+		writeError(w, http.StatusInternalServerError, "internal_error", "Failed to check permissions")
+	}
+	return true
 }
 
 // organizationFilter reads the optional organizationId (or organization_id) query parameter.
@@ -365,7 +404,7 @@ func (h *StatsHandlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "q is too long")
 		return
 	}
-	orgFilter, ok := organizationFilter(w, r)
+	orgFilter, ok := h.organizationScope(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -376,10 +415,10 @@ func (h *StatsHandlers) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		JOIN environments e ON e.id = s.environment_id AND e.deleted_at IS NULL
 		JOIN accessible a ON a.id = e.vault_id
 		JOIN vaults v ON v.id = a.id
-		WHERE s.deleted_at IS NULL AND s.key_name ILIKE '%' || $3 || '%'
+		WHERE s.deleted_at IS NULL AND s.key_name ILIKE '%' || $4 || '%'
 		ORDER BY s.key_name, v.name, e.name
-		LIMIT $4
-	`, claims.UserID, orgFilter, query, maxSearchResults)
+		LIMIT $5
+	`, claims.UserID, orgFilter, policy.Session(r.Context()), query, maxSearchResults)
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "Failed to search secrets", slog.Any("error", err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "Search failed")

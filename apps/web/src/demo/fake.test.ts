@@ -313,6 +313,49 @@ describe('the demo API', () => {
     expect(actions).toEqual(['user.mfa_disabled', 'user.mfa_recovery_used']);
   });
 
+  it('models a blocked team and restores access after enrollment', async () => {
+    const [org] = await orgsApi.list();
+    const [vault] = await vaultsApi.list(org.id);
+    await fails(orgsApi.update(org.id, { requireMfa: true }), 'mfa_not_enabled', 409);
+    await authApi.mfaSetup('demo');
+    await fails(orgsApi.update(org.id, { requireMfa: true }), 'mfa_not_enabled', 409);
+    await authApi.mfaEnable('123456');
+    expect(await orgsApi.update(org.id, { requireMfa: true })).toMatchObject({
+      requireMfa: true,
+      mfaBlocked: false,
+    });
+    expect(await lastAction()).toBe('org.mfa_requirement_enabled');
+    await orgsApi.update(org.id, { requireMfa: true });
+    expect((await auditApi.list({ action: 'org.mfa_requirement_enabled' })).total).toBe(1);
+    await authApi.mfaDisable('demo', '123456');
+    expect(await orgsApi.list()).toEqual([
+      {
+        id: org.id,
+        name: org.name,
+        role: 'owner',
+        requireMfa: true,
+        mfaBlocked: true,
+      },
+    ]);
+    await expect(vaultsApi.get(vault.id)).rejects.toMatchObject({
+      status: 403,
+      code: 'org_mfa_required',
+      organization: { id: org.id, name: org.name },
+    });
+    await fails(orgsApi.update(org.id, { requireMfa: false }), 'org_mfa_required', 403);
+    await fails(statsApi.get(org.id), 'org_mfa_required', 403);
+    expect(await vaultsApi.list()).toEqual([]);
+    expect(await statsApi.get()).toMatchObject({ vaults: 0, environments: 0, secrets: 0 });
+    expect((await auditApi.list()).data.every((event) => !event.organizationId)).toBe(true);
+    await authApi.mfaSetup('demo');
+    await authApi.mfaEnable('123456');
+    expect((await vaultsApi.get(vault.id)).id).toBe(vault.id);
+    expect(await orgsApi.update(org.id, { requireMfa: false })).toMatchObject({
+      requireMfa: false,
+    });
+    expect(await lastAction()).toBe('org.mfa_requirement_disabled');
+  });
+
   it('signs out sessions and leaves the demo on logout', async () => {
     client.setTransport(createDemoTransport({ leave }));
     const sessions = await sessionsApi.list();

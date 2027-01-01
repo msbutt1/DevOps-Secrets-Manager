@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/users"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/validate"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/vaults"
@@ -128,63 +130,49 @@ func (h *MemberHandlers) HandleAddMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	callerRole, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError)
-	if !ok {
+	if _, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError); !ok {
 		return
 	}
 
-	// Only owners may grant the owner role, since owners can delete the vault
-	if req.Role == policy.RoleOwner && callerRole != policy.RoleOwner {
-		h.respondError(w, http.StatusForbidden, "forbidden", "Only vault owners can add another owner")
-		return
-	}
-
-	vault, err := h.vaultService.GetVault(r.Context(), vaultID)
-	if err != nil {
-		if errors.Is(err, vaults.ErrNotFound) {
-			h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")
-			return
+	var member MemberResponse
+	err = h.change(r.Context(), claims.UserID, vaultID, func(ctx context.Context, tx pgx.Tx, vault *vaults.Vault, callerRole string) ([]audit.Event, error) {
+		// Only owners may grant the owner role, since owners can delete the vault
+		if req.Role == policy.RoleOwner && callerRole != policy.RoleOwner {
+			return nil, &refusal{http.StatusForbidden, "forbidden", "Only vault owners can add another owner"}
 		}
-		h.logger.ErrorContext(r.Context(), "Failed to get vault", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "An unexpected error occurred")
-		return
-	}
 
-	targetUser, err := h.getUserByEmail(r.Context(), req.Email)
-	if err != nil {
+		targetUser, err := h.getUserByEmail(ctx, tx, req.Email)
 		if errors.Is(err, pgx.ErrNoRows) {
-			h.respondError(w, http.StatusNotFound, "not_found", "User not found with that email")
-			return
+			return nil, &refusal{http.StatusNotFound, "not_found", "User not found with that email"}
 		}
-		h.logger.ErrorContext(r.Context(), "Failed to find user", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to find user")
-		return
-	}
+		if err != nil {
+			return nil, fmt.Errorf("find user: %w", err)
+		}
 
-	if !h.checkOrganizationMembership(r.Context(), targetUser.ID, vault.OrganizationID) {
-		h.respondError(w, http.StatusBadRequest, "invalid_request", "User must be a member of the organization first")
-		return
-	}
+		if member, err := h.checkOrganizationMembership(ctx, tx, targetUser.ID, vault.OrganizationID); err != nil {
+			return nil, err
+		} else if !member {
+			return nil, &refusal{http.StatusBadRequest, "invalid_request", "User must be a member of the organization first"}
+		}
 
-	if _, err := h.getVaultMemberRole(r.Context(), targetUser.ID, vaultID); err == nil {
-		h.respondError(w, http.StatusConflict, "conflict", "User is already a member of this vault")
-		return
-	}
+		if _, err := h.getVaultMemberRole(ctx, tx, targetUser.ID, vaultID); err == nil {
+			return nil, &refusal{http.StatusConflict, "conflict", "User is already a member of this vault"}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("get member role: %w", err)
+		}
 
-	if err := h.addUserToVault(r.Context(), targetUser.ID, vaultID, req.Role, claims.UserID); err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to add user to vault", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to add member")
-		return
-	}
-
-	member, err := h.getVaultMember(r.Context(), vaultID, targetUser.ID)
+		if err := h.addUserToVault(ctx, tx, targetUser.ID, vaultID, req.Role, claims.UserID); err != nil {
+			return nil, fmt.Errorf("add member: %w", err)
+		}
+		if member, err = h.getVaultMember(ctx, tx, vaultID, targetUser.ID); err != nil {
+			return nil, fmt.Errorf("load added member: %w", err)
+		}
+		return []audit.Event{memberEvent(claims.UserID, audit.ActionMemberAdded, vaultID, member, map[string]interface{}{"role": member.Role})}, nil
+	})
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to load added member", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to load member")
+		h.handleMemberError(w, r, err)
 		return
 	}
-
-	h.record(r, claims.UserID, audit.ActionMemberAdded, vaultID, member, map[string]interface{}{"role": member.Role})
 
 	h.respondJSON(w, http.StatusCreated, member)
 }
@@ -219,47 +207,46 @@ func (h *MemberHandlers) HandleUpdateMember(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	callerRole, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError)
-	if !ok {
+	if _, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError); !ok {
 		return
 	}
 
-	currentRole, err := h.getVaultMemberRole(r.Context(), targetUserID, vaultID)
-	if err != nil {
+	var member MemberResponse
+	err = h.change(r.Context(), claims.UserID, vaultID, func(ctx context.Context, tx pgx.Tx, _ *vaults.Vault, callerRole string) ([]audit.Event, error) {
+		currentRole, err := h.getVaultMemberRole(ctx, tx, targetUserID, vaultID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			h.respondError(w, http.StatusNotFound, "not_found", "Member not found in this vault")
-			return
+			return nil, &refusal{http.StatusNotFound, "not_found", "Member not found in this vault"}
 		}
-		h.logger.ErrorContext(r.Context(), "Failed to get member role", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to update member role")
-		return
-	}
+		if err != nil {
+			return nil, fmt.Errorf("get member role: %w", err)
+		}
 
-	if (req.Role == policy.RoleOwner || currentRole == policy.RoleOwner) && callerRole != policy.RoleOwner {
-		h.respondError(w, http.StatusForbidden, "forbidden", "Only vault owners can grant or change the owner role")
-		return
-	}
+		if (req.Role == policy.RoleOwner || currentRole == policy.RoleOwner) && callerRole != policy.RoleOwner {
+			return nil, &refusal{http.StatusForbidden, "forbidden", "Only vault owners can grant or change the owner role"}
+		}
 
-	if currentRole == policy.RoleOwner && req.Role != policy.RoleOwner && h.countVaultOwners(r.Context(), vaultID) <= 1 {
-		h.respondError(w, http.StatusBadRequest, "invalid_request", "A vault must keep at least one owner")
-		return
-	}
+		if currentRole == policy.RoleOwner && req.Role != policy.RoleOwner {
+			if err := h.keepAnOwner(ctx, tx, vaultID); err != nil {
+				return nil, err
+			}
+		}
 
-	if err := h.updateVaultMemberRole(r.Context(), targetUserID, vaultID, req.Role); err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to update user role", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to update member role")
-		return
-	}
-
-	member, err := h.getVaultMember(r.Context(), vaultID, targetUserID)
+		if currentRole != req.Role {
+			if err := h.updateVaultMemberRole(ctx, tx, targetUserID, vaultID, req.Role); err != nil {
+				return nil, fmt.Errorf("update member role: %w", err)
+			}
+		}
+		if member, err = h.getVaultMember(ctx, tx, vaultID, targetUserID); err != nil {
+			return nil, fmt.Errorf("load updated member: %w", err)
+		}
+		if currentRole == req.Role {
+			return nil, nil
+		}
+		return []audit.Event{memberEvent(claims.UserID, audit.ActionMemberRoleChanged, vaultID, member, map[string]interface{}{"old_role": currentRole, "new_role": req.Role})}, nil
+	})
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to load updated member", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to load member")
+		h.handleMemberError(w, r, err)
 		return
-	}
-
-	if currentRole != req.Role {
-		h.record(r, claims.UserID, audit.ActionMemberRoleChanged, vaultID, member, map[string]interface{}{"old_role": currentRole, "new_role": req.Role})
 	}
 
 	h.respondJSON(w, http.StatusOK, member)
@@ -285,8 +272,7 @@ func (h *MemberHandlers) HandleRemoveMember(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	callerRole, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError)
-	if !ok {
+	if _, ok := authorizeVault(w, r, h.policyService, claims.UserID, vaultID, policy.ActionMemberManage, "Vault", h.logPolicyError); !ok {
 		return
 	}
 
@@ -296,42 +282,33 @@ func (h *MemberHandlers) HandleRemoveMember(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	currentRole, err := h.getVaultMemberRole(r.Context(), targetUserID, vaultID)
-	if err != nil {
+	err = h.change(r.Context(), claims.UserID, vaultID, func(ctx context.Context, tx pgx.Tx, _ *vaults.Vault, callerRole string) ([]audit.Event, error) {
+		removed, err := h.getVaultMember(ctx, tx, vaultID, targetUserID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			h.respondError(w, http.StatusNotFound, "not_found", "Member not found in this vault")
-			return
+			return nil, &refusal{http.StatusNotFound, "not_found", "Member not found in this vault"}
 		}
-		h.logger.ErrorContext(r.Context(), "Failed to get member role", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to remove member")
-		return
-	}
+		if err != nil {
+			return nil, fmt.Errorf("load member: %w", err)
+		}
 
-	removed, err := h.getVaultMember(r.Context(), vaultID, targetUserID)
+		if removed.Role == policy.RoleOwner {
+			if callerRole != policy.RoleOwner {
+				return nil, &refusal{http.StatusForbidden, "forbidden", "Only vault owners can remove an owner"}
+			}
+			if err := h.keepAnOwner(ctx, tx, vaultID); err != nil {
+				return nil, err
+			}
+		}
+
+		if err := h.removeUserFromVault(ctx, tx, targetUserID, vaultID); err != nil {
+			return nil, fmt.Errorf("remove member: %w", err)
+		}
+		return []audit.Event{memberEvent(claims.UserID, audit.ActionMemberRemoved, vaultID, removed, map[string]interface{}{"role": removed.Role})}, nil
+	})
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to load member", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to remove member")
+		h.handleMemberError(w, r, err)
 		return
 	}
-
-	if currentRole == policy.RoleOwner {
-		if callerRole != policy.RoleOwner {
-			h.respondError(w, http.StatusForbidden, "forbidden", "Only vault owners can remove an owner")
-			return
-		}
-		if h.countVaultOwners(r.Context(), vaultID) <= 1 {
-			h.respondError(w, http.StatusBadRequest, "invalid_request", "A vault must keep at least one owner")
-			return
-		}
-	}
-
-	if err := h.removeUserFromVault(r.Context(), targetUserID, vaultID); err != nil {
-		h.logger.ErrorContext(r.Context(), "Failed to remove user from vault", slog.Any("error", err))
-		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to remove member")
-		return
-	}
-
-	h.record(r, claims.UserID, audit.ActionMemberRemoved, vaultID, removed, map[string]interface{}{"role": currentRole})
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -344,24 +321,57 @@ type userInfo struct {
 	Name  string
 }
 
-// record writes a membership audit event targeting the member; failures are logged by the audit service.
-func (h *MemberHandlers) record(r *http.Request, actorID uuid.UUID, action string, vaultID uuid.UUID, member MemberResponse, metadata map[string]interface{}) {
-	_ = h.auditService.Record(r.Context(), audit.Event{
+// change runs one membership change holding the vault, so that the caller's role and the number of
+// owners cannot change underneath it. The caller is checked again inside.
+func (h *MemberHandlers) change(ctx context.Context, callerID, vaultID uuid.UUID,
+	fn func(ctx context.Context, tx pgx.Tx, vault *vaults.Vault, callerRole string) ([]audit.Event, error)) error {
+	return h.auditService.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+		vault, err := vaults.Lock(ctx, tx, vaultID, vaults.LockWrite)
+		if err != nil {
+			return nil, err
+		}
+		role, err := authorizeInTx(ctx, tx, callerID, vaultID, policy.ActionMemberManage)
+		if err != nil {
+			return nil, err
+		}
+		return fn(ctx, tx, vault, role)
+	})
+}
+
+// memberEvent describes a membership change, targeting the member.
+func memberEvent(actorID uuid.UUID, action string, vaultID uuid.UUID, member MemberResponse, metadata map[string]interface{}) audit.Event {
+	return audit.Event{
 		UserID: actorID, Action: action,
 		TargetType: "member", TargetID: &member.UserID, TargetName: member.Email,
 		VaultID: &vaultID, Metadata: metadata,
-	})
+	}
+}
+
+func (h *MemberHandlers) handleMemberError(w http.ResponseWriter, r *http.Request, err error) {
+	var refused *refusal
+	var blocked *policy.OrgMFARequiredError
+	switch {
+	case writeTxError(w, err):
+	case errors.As(err, &refused):
+		h.respondError(w, refused.status, refused.code, refused.message)
+	case errors.As(err, &blocked):
+		writeOrgMFARequired(w, blocked)
+	case errors.Is(err, vaults.ErrNotFound):
+		h.respondError(w, http.StatusNotFound, "not_found", "Vault not found")
+	default:
+		h.logger.ErrorContext(r.Context(), "Unexpected member error", slog.Any("error", err))
+		h.respondError(w, http.StatusInternalServerError, "internal_error", "An unexpected error occurred")
+	}
 }
 
 func (h *MemberHandlers) logPolicyError(ctx context.Context, err error) {
 	h.logger.ErrorContext(ctx, "Failed to check vault permissions", slog.Any("error", err))
 }
 
-func (h *MemberHandlers) checkOrganizationMembership(ctx context.Context, userID, organizationID uuid.UUID) bool {
-	query := `SELECT 1 FROM user_organizations WHERE user_id = $1 AND organization_id = $2`
-	var exists int
-	err := h.db.QueryRow(ctx, query, userID, organizationID).Scan(&exists)
-	return err == nil
+func (h *MemberHandlers) checkOrganizationMembership(ctx context.Context, q storage.Querier, userID, organizationID uuid.UUID) (bool, error) {
+	var exists bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_organizations WHERE user_id = $1 AND organization_id = $2)`, userID, organizationID).Scan(&exists)
+	return exists, err
 }
 
 const memberSelect = `
@@ -399,52 +409,55 @@ func (h *MemberHandlers) getVaultMembers(ctx context.Context, vaultID uuid.UUID)
 	return members, rows.Err()
 }
 
-func (h *MemberHandlers) getVaultMember(ctx context.Context, vaultID, userID uuid.UUID) (MemberResponse, error) {
-	return h.scanMember(h.db.QueryRow(ctx, memberSelect+` AND vm.user_id = $2`, vaultID, userID))
+func (h *MemberHandlers) getVaultMember(ctx context.Context, q storage.Querier, vaultID, userID uuid.UUID) (MemberResponse, error) {
+	return h.scanMember(q.QueryRow(ctx, memberSelect+` AND vm.user_id = $2`, vaultID, userID))
 }
 
-func (h *MemberHandlers) getUserByEmail(ctx context.Context, email string) (*userInfo, error) {
+func (h *MemberHandlers) getUserByEmail(ctx context.Context, q storage.Querier, email string) (*userInfo, error) {
 	query := `SELECT id, email, name FROM users WHERE email = $1 AND deleted_at IS NULL`
 	var u userInfo
-	err := h.db.QueryRow(ctx, query, email).Scan(&u.ID, &u.Email, &u.Name)
+	err := q.QueryRow(ctx, query, email).Scan(&u.ID, &u.Email, &u.Name)
 	if err != nil {
 		return nil, err
 	}
 	return &u, nil
 }
 
-func (h *MemberHandlers) addUserToVault(ctx context.Context, userID, vaultID uuid.UUID, role string, addedBy uuid.UUID) error {
+func (h *MemberHandlers) addUserToVault(ctx context.Context, q storage.Querier, userID, vaultID uuid.UUID, role string, addedBy uuid.UUID) error {
 	query := `INSERT INTO vault_members (user_id, vault_id, role, added_by, created_at) VALUES ($1, $2, $3, $4, NOW())`
-	_, err := h.db.Exec(ctx, query, userID, vaultID, role, addedBy)
+	_, err := q.Exec(ctx, query, userID, vaultID, role, addedBy)
 	return err
 }
 
-func (h *MemberHandlers) updateVaultMemberRole(ctx context.Context, userID, vaultID uuid.UUID, role string) error {
+func (h *MemberHandlers) updateVaultMemberRole(ctx context.Context, q storage.Querier, userID, vaultID uuid.UUID, role string) error {
 	query := `UPDATE vault_members SET role = $1 WHERE user_id = $2 AND vault_id = $3`
-	_, err := h.db.Exec(ctx, query, role, userID, vaultID)
+	_, err := q.Exec(ctx, query, role, userID, vaultID)
 	return err
 }
 
-func (h *MemberHandlers) removeUserFromVault(ctx context.Context, userID, vaultID uuid.UUID) error {
+func (h *MemberHandlers) removeUserFromVault(ctx context.Context, q storage.Querier, userID, vaultID uuid.UUID) error {
 	query := `DELETE FROM vault_members WHERE user_id = $1 AND vault_id = $2`
-	_, err := h.db.Exec(ctx, query, userID, vaultID)
+	_, err := q.Exec(ctx, query, userID, vaultID)
 	return err
 }
 
-func (h *MemberHandlers) getVaultMemberRole(ctx context.Context, userID, vaultID uuid.UUID) (string, error) {
+func (h *MemberHandlers) getVaultMemberRole(ctx context.Context, q storage.Querier, userID, vaultID uuid.UUID) (string, error) {
 	query := `SELECT role FROM vault_members WHERE vault_id = $1 AND user_id = $2`
 	var role string
-	err := h.db.QueryRow(ctx, query, vaultID, userID).Scan(&role)
+	err := q.QueryRow(ctx, query, vaultID, userID).Scan(&role)
 	return role, err
 }
 
-func (h *MemberHandlers) countVaultOwners(ctx context.Context, vaultID uuid.UUID) int {
-	var count int
-	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM vault_members WHERE vault_id = $1 AND role = 'owner'`, vaultID).Scan(&count); err != nil {
-		h.logger.ErrorContext(ctx, "Failed to count vault owners", slog.Any("error", err))
-		return 0
+// keepAnOwner refuses to take away the last owner of a vault.
+func (h *MemberHandlers) keepAnOwner(ctx context.Context, q storage.Querier, vaultID uuid.UUID) error {
+	var owners int
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM vault_members WHERE vault_id = $1 AND role = 'owner'`, vaultID).Scan(&owners); err != nil {
+		return fmt.Errorf("count vault owners: %w", err)
 	}
-	return count
+	if owners <= 1 {
+		return &refusal{http.StatusBadRequest, "invalid_request", "A vault must keep at least one owner"}
+	}
+	return nil
 }
 
 func (h *MemberHandlers) getRolePermissions(role string) MemberPermissions {

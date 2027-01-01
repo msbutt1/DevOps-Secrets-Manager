@@ -6,7 +6,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
+
+// MaxBatchKeys bounds how many keys one import or copy writes.
+const MaxBatchKeys = 500
 
 var (
 	ErrNotFound  = errors.New("secret not found")
@@ -25,6 +29,8 @@ var (
 	ErrDifferentVaults = errors.New("environments belong to different vaults")
 	// ErrNoMatchingKeys means a copy matched no secrets in the source environment.
 	ErrNoMatchingKeys = errors.New("no matching secrets in the source environment")
+	// ErrTooManyKeys means a copy would write more than MaxBatchKeys.
+	ErrTooManyKeys = errors.New("a copy can hold at most 500 keys; name the keys to copy")
 	// ErrVersionIsCurrent means a restore named the version that is already current.
 	ErrVersionIsCurrent = errors.New("that version is already the current value")
 )
@@ -64,6 +70,8 @@ type Repository interface {
 	// GetVersion returns one version including its ciphertext.
 	GetVersion(ctx context.Context, secretID uuid.UUID, version int) (*Version, error)
 	Delete(ctx context.Context, secretID uuid.UUID) error
+	// WithTx returns a repository bound to the transaction.
+	WithTx(tx pgx.Tx) Repository
 }
 
 // Version is one value a secret has had.

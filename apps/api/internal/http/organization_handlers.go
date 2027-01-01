@@ -15,13 +15,16 @@ import (
 
 // OrganizationResponse is an organization with the caller's role in it
 type OrganizationResponse struct {
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Role        string    `json:"role"`
-	MemberCount int       `json:"member_count"`
-	VaultCount  int       `json:"vault_count"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	Role       string    `json:"role"`
+	RequireMFA bool      `json:"require_mfa"`
+	MFABlocked bool      `json:"mfa_blocked"`
+	// The rest are left out for a member who is blocked
+	MemberCount *int       `json:"member_count,omitempty"`
+	VaultCount  *int       `json:"vault_count,omitempty"`
+	CreatedAt   *time.Time `json:"created_at,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
 }
 
 // OrganizationMemberResponse is a person in an organization
@@ -34,9 +37,11 @@ type OrganizationMemberResponse struct {
 	LastLoginAt *time.Time `json:"last_login_at"`
 }
 
-// UpdateOrganizationRequest renames an organization
+// UpdateOrganizationRequest renames an organization, sets whether it requires two-factor login,
+// or both
 type UpdateOrganizationRequest struct {
-	Name string `json:"name"`
+	Name       *string `json:"name"`
+	RequireMFA *bool   `json:"require_mfa"`
 }
 
 // InviteResponse is an open invitation
@@ -236,7 +241,11 @@ func (h *OrganizationHandlers) HandleUpdate(w http.ResponseWriter, r *http.Reque
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	org, err := h.service.Rename(r.Context(), callerID, orgID, req.Name)
+	if req.Name == nil && req.RequireMFA == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Send name, require_mfa or both")
+		return
+	}
+	org, err := h.service.Update(r.Context(), callerID, orgID, organizations.Changes{Name: req.Name, RequireMFA: req.RequireMFA})
 	if err != nil {
 		h.handleError(w, r, err)
 		return
@@ -322,7 +331,14 @@ func (h *OrganizationHandlers) claimsAndOrg(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *OrganizationHandlers) handleError(w http.ResponseWriter, r *http.Request, err error) {
+	var blocked *policy.OrgMFARequiredError
 	switch {
+	case writeTxError(w, err):
+		h.logger.WarnContext(r.Context(), "Organization change not made", slog.Any("error", err))
+	case errors.As(err, &blocked):
+		writeOrgMFARequired(w, blocked)
+	case errors.Is(err, organizations.ErrMFANotEnabled):
+		writeError(w, http.StatusConflict, "mfa_not_enabled", "Turn on two-factor login for your own account first")
 	case errors.Is(err, organizations.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Organization not found")
 	case errors.Is(err, organizations.ErrMemberNotFound):
@@ -344,11 +360,15 @@ func (h *OrganizationHandlers) handleError(w http.ResponseWriter, r *http.Reques
 }
 
 func toOrganizationResponse(o *organizations.Organization) OrganizationResponse {
-	return OrganizationResponse{
+	out := OrganizationResponse{
 		ID: o.ID, Name: o.Name, Role: o.Role,
-		MemberCount: o.MemberCount, VaultCount: o.VaultCount,
-		CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,
+		RequireMFA: o.RequireMFA, MFABlocked: o.MFABlocked,
 	}
+	if !o.MFABlocked {
+		out.MemberCount, out.VaultCount = &o.MemberCount, &o.VaultCount
+		out.CreatedAt, out.UpdatedAt = &o.CreatedAt, &o.UpdatedAt
+	}
+	return out
 }
 
 func toInviteResponse(inv *organizations.Invite) InviteResponse {

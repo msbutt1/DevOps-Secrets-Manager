@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useCurrentOrganization } from '@/contexts/OrganizationContext';
+import { TeamRoute } from '@/components/ProtectedRoute';
 import { canCreateVaults } from '@/lib/organizations';
 import { Panel, Button } from '@/components/win95';
 import { VaultFormDialog } from '@/components/VaultFormDialog';
@@ -112,7 +113,13 @@ function formatRelativeTime(timestamp: string): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export const DashboardPage = () => {
+export const DashboardPage = () => (
+  <TeamRoute title="Dashboard" icon={Home}>
+    <DashboardContent />
+  </TeamRoute>
+);
+
+const DashboardContent = () => {
   useDocumentTitle('Dashboard');
   const [showCreateVault, setShowCreateVault] = useState(false);
 
@@ -130,7 +137,7 @@ export const DashboardPage = () => {
   const { data: auditData, isLoading: auditLoading } = useAuditLogs({
     limit: 5,
     page: 1,
-    excludeAction: ['login.success', 'login.failure'],
+    excludeAction: ['login.success', 'login.failure', 'user.session_refreshed'],
     organizationId: orgId,
   });
   const {

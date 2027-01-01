@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 )
 
 var (
@@ -22,13 +23,19 @@ var (
 	ErrInvalidName = errors.New("organization names must be 1-100 characters")
 	// ErrCannotRemoveSelf stops members from removing themselves.
 	ErrCannotRemoveSelf = errors.New("you cannot remove yourself from the organization")
+	// ErrMFANotEnabled stops an owner requiring what their own account does not have.
+	ErrMFANotEnabled = errors.New("turn on two-factor login for your own account first")
 )
 
 // Organization is a team with the caller's role in it.
 type Organization struct {
-	ID          uuid.UUID
-	Name        string
-	Role        string
+	ID         uuid.UUID
+	Name       string
+	Role       string
+	RequireMFA bool
+	// MFABlocked means the caller may learn no more than the fields above until they turn on
+	// two-factor login.
+	MFABlocked  bool
 	MemberCount int
 	VaultCount  int
 	CreatedAt   time.Time
@@ -47,6 +54,15 @@ type Member struct {
 
 // Repository is the data access for organizations.
 type Repository interface {
+	// WithTx returns the repository working inside tx.
+	WithTx(tx storage.Querier) Repository
+	// Lock holds the organization against other membership and setting changes until the
+	// transaction ends.
+	Lock(ctx context.Context, orgID uuid.UUID) error
+	// LockUser holds the user against changes to their two-factor login until the transaction ends.
+	LockUser(ctx context.Context, userID uuid.UUID) error
+	HasMFA(ctx context.Context, userID uuid.UUID) (bool, error)
+	SetRequireMFA(ctx context.Context, orgID uuid.UUID, require bool) error
 	ListForUser(ctx context.Context, userID uuid.UUID) ([]*Organization, error)
 	GetForUser(ctx context.Context, orgID, userID uuid.UUID) (*Organization, error)
 	Rename(ctx context.Context, orgID uuid.UUID, name string) error
@@ -55,5 +71,6 @@ type Repository interface {
 	CountOwners(ctx context.Context, orgID uuid.UUID) (int, error)
 	UpdateMemberRole(ctx context.Context, orgID, userID uuid.UUID, role string) error
 	// RemoveMember deletes the membership and the user's memberships of the organization's vaults.
+	// It needs a transaction.
 	RemoveMember(ctx context.Context, orgID, userID uuid.UUID) error
 }

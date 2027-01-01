@@ -9,6 +9,7 @@ import (
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/logging"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 )
 
 // contextKey is a custom type for context keys to avoid collisions
@@ -60,6 +61,7 @@ func AuthMiddleware(jwtSecret string) func(next http.Handler) http.Handler {
 			// Store claims in context and name the user in the request's log lines
 			logging.SetUserID(r.Context(), claims.UserID)
 			ctx := context.WithValue(r.Context(), claimsContextKey, claims)
+			ctx = policy.WithSession(ctx, claims.SessionID)
 
 			// Call next handler
 			next.ServeHTTP(w, r.WithContext(ctx))
