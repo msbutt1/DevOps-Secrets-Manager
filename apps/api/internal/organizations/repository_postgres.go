@@ -60,7 +60,7 @@ func (r *postgresRepository) SetRequireMFA(ctx context.Context, orgID uuid.UUID,
 }
 
 var organizationSelect = `
-	SELECT o.id, o.name, uo.role, o.require_mfa, o.id IN (` + policy.BlockedOrganizationsSQL("$1") + `), o.created_at, o.updated_at,
+	SELECT o.id, o.name, uo.role, o.require_mfa, o.id IN (` + policy.BlockedOrganizationsSQL("$1", "$2") + `), o.created_at, o.updated_at,
 		(SELECT COUNT(*) FROM user_organizations m WHERE m.organization_id = o.id),
 		(SELECT COUNT(*) FROM vaults v WHERE v.organization_id = o.id AND v.deleted_at IS NULL)
 	FROM organizations o
@@ -77,7 +77,7 @@ func scanOrganization(row pgx.Row) (*Organization, error) {
 }
 
 func (r *postgresRepository) ListForUser(ctx context.Context, userID uuid.UUID) ([]*Organization, error) {
-	rows, err := r.db.Query(ctx, organizationSelect+` ORDER BY o.name, o.created_at`, userID)
+	rows, err := r.db.Query(ctx, organizationSelect+` ORDER BY o.name, o.created_at`, userID, policy.Session(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to list organizations: %w", err)
 	}
@@ -95,7 +95,7 @@ func (r *postgresRepository) ListForUser(ctx context.Context, userID uuid.UUID) 
 }
 
 func (r *postgresRepository) GetForUser(ctx context.Context, orgID, userID uuid.UUID) (*Organization, error) {
-	o, err := scanOrganization(r.db.QueryRow(ctx, organizationSelect+` AND o.id = $2`, userID, orgID))
+	o, err := scanOrganization(r.db.QueryRow(ctx, organizationSelect+` AND o.id = $3`, userID, policy.Session(ctx), orgID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

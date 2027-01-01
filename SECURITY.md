@@ -104,7 +104,10 @@ Only the latest release receives security fixes.
 ### Known limitations
 
 - Two-factor login is off until a person turns it on. An organization owner can require it, which
-  blocks members without it from that organization's data. Service tokens are not users and are not
+  blocks members without it from that organization's data. In such an organization an access token
+  is also refused once its session has been signed out, so a token from a password-only session does
+  not start working when its owner turns two-factor login on. Elsewhere a signed-out session's
+  access token keeps working until it expires. Service tokens are not users and are not
   affected. There are no passkeys or hardware keys, and no single sign-on.
 - An authenticator code can be phished: a page that imitates the login can pass the code on
   within its 30 seconds.

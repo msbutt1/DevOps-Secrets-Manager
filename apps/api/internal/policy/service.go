@@ -23,14 +23,14 @@ func NewPolicyService(db storage.Querier) PolicyService {
 // GetUserRole retrieves the user's role in a specific organization
 func (s *policyService) GetUserRole(ctx context.Context, userID, orgID uuid.UUID) (string, error) {
 	query := `
-		SELECT uo.role, o.name, ` + blockedCondition("$1") + `
+		SELECT uo.role, o.name, ` + blockedCondition("$1", "$3") + `
 		FROM user_organizations uo
 		JOIN organizations o ON o.id = uo.organization_id
 		WHERE uo.user_id = $1 AND uo.organization_id = $2
 	`
 	var role, name string
 	var blocked bool
-	if err := s.db.QueryRow(ctx, query, userID, orgID).Scan(&role, &name, &blocked); err != nil {
+	if err := s.db.QueryRow(ctx, query, userID, orgID, Session(ctx)).Scan(&role, &name, &blocked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrNoRole
 		}
@@ -54,7 +54,7 @@ func (s *policyService) CanOnOrg(ctx context.Context, userID, orgID uuid.UUID, a
 // VaultRole returns the caller's effective role on a live vault.
 func (s *policyService) VaultRole(ctx context.Context, userID, vaultID uuid.UUID) (string, error) {
 	query := `
-		SELECT COALESCE(vm.role, ''), COALESCE(uo.role, ''), o.id, o.name, ` + blockedCondition("$1") + `
+		SELECT COALESCE(vm.role, ''), COALESCE(uo.role, ''), o.id, o.name, ` + blockedCondition("$1", "$3") + `
 		FROM vaults v
 		JOIN organizations o ON o.id = v.organization_id
 		LEFT JOIN vault_members vm ON vm.vault_id = v.id AND vm.user_id = $1
@@ -64,7 +64,7 @@ func (s *policyService) VaultRole(ctx context.Context, userID, vaultID uuid.UUID
 	var vaultRole, orgRole string
 	var org OrgMFARequiredError
 	var blocked bool
-	if err := s.db.QueryRow(ctx, query, userID, vaultID).Scan(&vaultRole, &orgRole, &org.OrganizationID, &org.OrganizationName, &blocked); err != nil {
+	if err := s.db.QueryRow(ctx, query, userID, vaultID, Session(ctx)).Scan(&vaultRole, &orgRole, &org.OrganizationID, &org.OrganizationName, &blocked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrVaultNotFound
 		}

@@ -258,7 +258,7 @@ func (r *postgresRepository) Query(ctx context.Context, filters QueryFilters) ([
 		// Older rows name only a vault or an environment; account events name none and stay.
 		conditions = append(conditions, `NOT COALESCE(COALESCE(a.organization_id, v.organization_id,
 			(SELECT ev.organization_id FROM vaults ev WHERE ev.id = e.vault_id))
-			IN (`+policy.BlockedOrganizationsSQL(viewer)+`), FALSE)`)
+			IN (`+policy.BlockedOrganizationsSQL(viewer, arg(policy.Session(ctx)))+`), FALSE)`)
 	}
 	if filters.UserID != nil {
 		conditions = append(conditions, "a.user_id = "+arg(*filters.UserID))

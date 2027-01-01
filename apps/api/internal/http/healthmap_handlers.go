@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/http/middleware"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 )
 
 const (
@@ -70,15 +71,15 @@ func (h *StatsHandlers) HandleHealthMap(w http.ResponseWriter, r *http.Request) 
 			CASE
 				WHEN expires_at <= now() THEN 'expired'
 				WHEN rotation_due <= now() THEN 'overdue'
-				WHEN expires_at <= now() + $3::interval OR rotation_due <= now() + $4::interval THEN 'soon'
+				WHEN expires_at <= now() + $4::interval OR rotation_due <= now() + $5::interval THEN 'soon'
 				WHEN expires_at IS NULL AND rotation_due IS NULL THEN 'none'
 				ELSE 'ok'
 			END,
 			expires_at, rotation_due, COUNT(*) OVER ()
 		FROM scheduled
 		ORDER BY vault_name, vault_id, env_name, env_id, key_name
-		LIMIT $5
-	`, claims.UserID, orgFilter, healthExpirySoon, healthRotationSoon, maxHealthMapSecrets)
+		LIMIT $6
+	`, claims.UserID, orgFilter, policy.Session(r.Context()), healthExpirySoon, healthRotationSoon, maxHealthMapSecrets)
 	if err != nil {
 		fail(err)
 		return

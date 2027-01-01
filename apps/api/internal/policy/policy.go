@@ -60,7 +60,7 @@ var (
 	ErrOrgMFARequired = errors.New("the organization requires two-factor login")
 )
 
-// OrgMFARequiredError is returned to a member who has a role but no two-factor login, in an
+// OrgMFARequiredError is returned to a member who has a role but is blocked, in an
 // organization that requires it.
 type OrgMFARequiredError struct {
 	OrganizationID   uuid.UUID
@@ -74,18 +74,36 @@ func (e *OrgMFARequiredError) Error() string {
 // Is makes errors.Is(err, ErrOrgMFARequired) hold.
 func (e *OrgMFARequiredError) Is(target error) bool { return target == ErrOrgMFARequired }
 
-// blockedCondition is true when the organization o blocks the member given as placeholder userArg.
-// A two-factor setup that has not been confirmed does not count.
-func blockedCondition(userArg string) string {
-	return "(o.require_mfa AND NOT EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = " + userArg +
-		" AND m.enabled_at IS NOT NULL))"
+type sessionKey struct{}
+
+// WithSession records the session the caller's access token belongs to.
+func WithSession(ctx context.Context, sessionID uuid.UUID) context.Context {
+	return context.WithValue(ctx, sessionKey{}, sessionID)
+}
+
+// Session returns the session recorded by WithSession, or uuid.Nil, which no organization that
+// requires two-factor login accepts.
+func Session(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(sessionKey{}).(uuid.UUID)
+	return id
+}
+
+// blockedCondition is true when the organization o blocks the member given as placeholder userArg
+// in the session given as placeholder sessionArg: it requires two-factor login and either the
+// member has none (an unconfirmed setup does not count) or the session has been revoked, as turning
+// two-factor login on does to every other session.
+func blockedCondition(userArg, sessionArg string) string {
+	return "(o.require_mfa AND NOT (EXISTS (SELECT 1 FROM user_mfa m WHERE m.user_id = " + userArg +
+		" AND m.enabled_at IS NOT NULL) AND EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.token_family = " + sessionArg +
+		" AND s.user_id = " + userArg + " AND s.revoked_at IS NULL)))"
 }
 
 // BlockedOrganizationsSQL selects the organization_id of every organization that blocks the user
-// given as placeholder userArg, e.g. "$1", for lists to leave out.
-func BlockedOrganizationsSQL(userArg string) string {
+// given as placeholder userArg, e.g. "$1", in the session given as sessionArg (see Session), for
+// lists to leave out.
+func BlockedOrganizationsSQL(userArg, sessionArg string) string {
 	return "SELECT bo.organization_id FROM user_organizations bo JOIN organizations o ON o.id = bo.organization_id" +
-		" WHERE bo.user_id = " + userArg + " AND " + blockedCondition(userArg)
+		" WHERE bo.user_id = " + userArg + " AND " + blockedCondition(userArg, sessionArg)
 }
 
 // Permissions are the capabilities a vault role grants. They mirror ROLE_PERMISSIONS in

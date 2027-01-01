@@ -28,10 +28,15 @@ func TestOrgMFAPolicy(t *testing.T) {
 	hidden := insert(`INSERT INTO vaults (organization_id, name, encrypted_dek) VALUES ($1, 'hidden', 'x') RETURNING id`, org)
 	insert(`INSERT INTO vault_members (vault_id, user_id, role, added_by) VALUES ($1, $2, 'viewer', $2) RETURNING vault_id`, vault, user)
 
+	session := insert(`INSERT INTO refresh_tokens (user_id, token_hash, token_family, expires_at)
+		VALUES ($1, 'x', gen_random_uuid(), NOW() + INTERVAL '1 hour') RETURNING token_family`, user)
+	// Turning two-factor login on below does not go through the API, so the session stays
+	ctx = policy.WithSession(ctx, session)
+
 	service := policy.NewPolicyService(pool)
 	blockedList := func() (n int) {
 		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM (`+policy.BlockedOrganizationsSQL("$1")+`) b`, user).Scan(&n); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM (`+policy.BlockedOrganizationsSQL("$1", "$2")+`) b`, user, policy.Session(ctx)).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -66,6 +71,19 @@ func TestOrgMFAPolicy(t *testing.T) {
 	insert(`UPDATE user_mfa SET enabled_at = NOW() RETURNING user_id`)
 	check(false)
 	insert(`UPDATE user_mfa SET enabled_at = NULL RETURNING user_id`)
+	insert(`UPDATE organizations SET require_mfa = FALSE RETURNING id`)
+	check(false)
+
+	// With the requirement on, a revoked session and no session at all are blocked
+	insert(`UPDATE organizations SET require_mfa = TRUE RETURNING id`)
+	insert(`UPDATE user_mfa SET enabled_at = NOW() RETURNING user_id`)
+	check(false)
+	live := ctx
+	ctx = context.Background()
+	check(true)
+	ctx = live
+	insert(`UPDATE refresh_tokens SET revoked_at = NOW() RETURNING id`)
+	check(true)
 	insert(`UPDATE organizations SET require_mfa = FALSE RETURNING id`)
 	check(false)
 }

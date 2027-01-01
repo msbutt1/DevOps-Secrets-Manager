@@ -221,7 +221,7 @@ func (h *VaultHandlers) HandleListVaults(w http.ResponseWriter, r *http.Request)
 	if !ok || refuseBlockedOrganization(w, r, h.policyService, h.logger, claims.UserID, orgFilter) {
 		return
 	}
-	rows, err := h.db.Query(r.Context(), query, claims.UserID, orgFilter)
+	rows, err := h.db.Query(r.Context(), query, claims.UserID, orgFilter, policy.Session(r.Context()))
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "Failed to query user vaults", slog.Any("error", err))
 		h.respondError(w, http.StatusInternalServerError, "internal_error", "Failed to list vaults")
@@ -388,8 +388,8 @@ func (h *VaultHandlers) defaultOrganization(ctx context.Context, userID uuid.UUI
 		SELECT o.id FROM user_organizations uo
 		JOIN organizations o ON o.id = uo.organization_id AND o.deleted_at IS NULL
 		WHERE uo.user_id = $1
-		ORDER BY o.id IN (`+policy.BlockedOrganizationsSQL("$1")+`), uo.created_at, o.id
-		LIMIT 1`, userID).Scan(&orgID)
+		ORDER BY o.id IN (`+policy.BlockedOrganizationsSQL("$1", "$2")+`), uo.created_at, o.id
+		LIMIT 1`, userID, policy.Session(ctx)).Scan(&orgID)
 	return orgID, err
 }
 
