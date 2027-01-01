@@ -134,3 +134,44 @@ func TestAdminAtomicNeedsTheAuditEntry(t *testing.T) {
 	}
 	api.MustDo(http.StatusOK, "POST", "/secrets/"+f.secretID+"/reveal", token, nil)
 }
+
+func TestSecretAtomicNeedsTheAuditEntry(t *testing.T) {
+	f := newFixture(t)
+	api, token := f.api, f.owner.Token
+	api.MustDo(http.StatusOK, "PUT", "/secrets/"+f.secretID, token, map[string]any{"value": "second"})
+	target := f.createEnv(t, f.vaultID, "target")
+	tables := []string{"secrets", "secret_versions"}
+	secret := "/secrets/" + f.secretID
+	pairs := []map[string]string{{"key": "IMPORTED", "value": "x"}, {"key": "ALSO", "value": "y"}}
+
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/envs/" + f.envID + "/secrets", map[string]string{"key_name": "UNRECORDED", "value": "x"}},
+		{"PUT", secret, map[string]string{"value": "third"}},
+		{"DELETE", secret, nil},
+		{"POST", secret + "/versions/1/restore", nil},
+		{"POST", secret + "/reveal", nil},
+		{"POST", secret + "/versions/1/reveal", nil},
+		{"POST", "/envs/" + f.envID + "/export", nil},
+		{"POST", "/envs/" + f.envID + "/import", map[string]any{"secrets": pairs}},
+		{"POST", "/envs/" + target + "/copy-from", map[string]any{"source_environment_id": f.envID}},
+	} {
+		unrecorded(t, api, tables, c.method, c.path, token, c.body)
+	}
+
+	// The summary entry fails after every key has been written: none of them stays
+	if _, err := api.Pool.Exec(context.Background(), `
+		CREATE FUNCTION refuse_summary() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$;
+		CREATE TRIGGER refuse_summary BEFORE INSERT ON audit_logs FOR EACH ROW
+			WHEN (NEW.action = 'env.imported') EXECUTE FUNCTION refuse_summary()`); err != nil {
+		t.Fatal(err)
+	}
+	before := rowsOf(t, api, append(tables, "audit_logs")...)
+	api.MustDo(http.StatusServiceUnavailable, "POST", "/envs/"+f.envID+"/import", token, map[string]any{"secrets": pairs})
+	api.MustDo(http.StatusServiceUnavailable, "POST", "/envs/"+target+"/copy-from", token, map[string]any{"source_environment_id": f.envID})
+	if after := rowsOf(t, api, append(tables, "audit_logs")...); after != before {
+		t.Fatalf("a failed batch changed the database:\n%s\nwas:\n%s", after, before)
+	}
+}

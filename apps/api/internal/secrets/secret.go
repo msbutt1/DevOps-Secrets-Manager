@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 var (
@@ -64,6 +65,8 @@ type Repository interface {
 	// GetVersion returns one version including its ciphertext.
 	GetVersion(ctx context.Context, secretID uuid.UUID, version int) (*Version, error)
 	Delete(ctx context.Context, secretID uuid.UUID) error
+	// WithTx returns a repository bound to the transaction.
+	WithTx(tx pgx.Tx) Repository
 }
 
 // Version is one value a secret has had.

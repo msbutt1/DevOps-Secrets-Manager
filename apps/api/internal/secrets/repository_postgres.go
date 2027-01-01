@@ -11,10 +11,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/storage"
 )
 
+// database is a pool or a transaction. Beginning inside a transaction makes a savepoint.
+type database interface {
+	storage.Querier
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 type postgresRepository struct {
-	pool *pgxpool.Pool
+	pool database
 }
 
 // NewPostgresRepository creates a new PostgreSQL-backed secrets repository
@@ -22,6 +29,11 @@ func NewPostgresRepository(pool *pgxpool.Pool) Repository {
 	return &postgresRepository{
 		pool: pool,
 	}
+}
+
+// WithTx returns a repository that runs its queries in the transaction.
+func (r *postgresRepository) WithTx(tx pgx.Tx) Repository {
+	return &postgresRepository{pool: tx}
 }
 
 // Create inserts a new secret into the database

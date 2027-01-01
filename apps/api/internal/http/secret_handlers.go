@@ -19,6 +19,7 @@ import (
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/policy"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/secrets"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/validate"
+	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/vaults"
 )
 
 // Request DTOs
@@ -715,7 +716,12 @@ func rotationPolicy(secret *secrets.Secret) *RotationPolicyResponse {
 
 // handleSecretError maps secret service errors to appropriate HTTP responses
 func (h *SecretHandlers) handleSecretError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeTxError(w, err) {
+		return
+	}
 	switch {
+	case errors.Is(err, environments.ErrNotFound), errors.Is(err, vaults.ErrNotFound):
+		h.respondError(w, http.StatusNotFound, "not_found", "Environment not found")
 	case errors.Is(err, secrets.ErrNotFound):
 		h.respondError(w, http.StatusNotFound, "not_found", "Secret not found")
 	case errors.Is(err, secrets.ErrSameEnvironment), errors.Is(err, secrets.ErrDifferentVaults), errors.Is(err, secrets.ErrNoMatchingKeys):

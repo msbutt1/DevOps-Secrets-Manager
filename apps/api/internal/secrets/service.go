@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/audit"
 	"github.com/msbutt1/DevOps-Secrets-Manager/apps/api/internal/crypto"
@@ -26,6 +27,9 @@ type SecretService interface {
 	// ExportEnvironment decrypts every secret in an environment. It records one env.exported
 	// audit event for the given actor (a user, or a service token with uuid.Nil as user).
 	ExportEnvironment(ctx context.Context, envID uuid.UUID, actor audit.Event) ([]KeyValue, error)
+	// ExportTx is ExportEnvironment as part of the caller's transaction. It returns the event to
+	// commit; the values must not be released before that commit.
+	ExportTx(ctx context.Context, tx pgx.Tx, envID uuid.UUID, actor audit.Event) ([]KeyValue, audit.Event, error)
 	// ImportEnvironment creates missing keys and, with overwrite, updates keys whose value
 	// differs. With dryRun nothing is written. One env.imported event summarises a real import.
 	ImportEnvironment(ctx context.Context, envID uuid.UUID, pairs []KeyValue, overwrite, dryRun bool, importedBy uuid.UUID) (*ImportResult, error)
@@ -81,6 +85,82 @@ func NewSecretService(
 	}
 }
 
+// in returns the service working in the transaction.
+func (s *secretService) in(tx pgx.Tx) *secretService {
+	t := *s
+	t.secretRepo, t.envRepo, t.vaultRepo = s.secretRepo.WithTx(tx), s.envRepo.WithTx(tx), s.vaultRepo.WithTx(tx)
+	return &t
+}
+
+// lock holds the environment's vault for the rest of tx, and returns the service bound to tx with
+// the environment and vault as they are by then.
+func (s *secretService) lock(ctx context.Context, tx pgx.Tx, envID uuid.UUID, mode vaults.LockMode) (*secretService, *environments.Environment, *vaults.Vault, error) {
+	t := s.in(tx)
+	env, err := t.envRepo.GetByID(ctx, envID)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to get environment: %w", err)
+	}
+	vault, err := vaults.Lock(ctx, tx, env.VaultID, mode)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to get vault: %w", err)
+	}
+	// It may have been renamed or deleted while waiting
+	if env, err = t.envRepo.GetByID(ctx, envID); err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to get environment: %w", err)
+	}
+	return t, env, vault, nil
+}
+
+// change runs fn with the environment's vault held and commits what it did together with the
+// events it returns. Nothing fn reads may leave the service unless change returns nil.
+func (s *secretService) change(ctx context.Context, envID uuid.UUID, mode vaults.LockMode,
+	fn func(ctx context.Context, tx pgx.Tx, t *secretService, env *environments.Environment, vault *vaults.Vault) ([]audit.Event, error)) error {
+	return retryOnKeyChange(ctx, func() error {
+		return s.auditService.Change(ctx, func(ctx context.Context, tx pgx.Tx) ([]audit.Event, error) {
+			t, env, vault, err := s.lock(ctx, tx, envID, mode)
+			if err != nil {
+				return nil, err
+			}
+			return fn(ctx, tx, t, env, vault)
+		})
+	})
+}
+
+// changeSecret is change for one secret, which it reads again once the vault is held.
+func (s *secretService) changeSecret(ctx context.Context, secretID uuid.UUID, mode vaults.LockMode,
+	fn func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (audit.Event, error)) error {
+	found, err := s.secretRepo.GetByID(ctx, secretID)
+	if err != nil {
+		return fmt.Errorf("failed to get secret: %w", err)
+	}
+	return s.change(ctx, found.EnvironmentID, mode, func(ctx context.Context, _ pgx.Tx, t *secretService, _ *environments.Environment, vault *vaults.Vault) ([]audit.Event, error) {
+		secret, err := t.secretRepo.GetByID(ctx, secretID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get secret: %w", err)
+		}
+		event, err := fn(ctx, t, secret, vault)
+		if err != nil {
+			return nil, err
+		}
+		return []audit.Event{event}, nil
+	})
+}
+
+// secretEvent describes something done to a secret.
+func secretEvent(userID uuid.UUID, action string, secret *Secret, vault *vaults.Vault, metadata map[string]interface{}) audit.Event {
+	return audit.Event{
+		UserID:         userID,
+		Action:         action,
+		TargetType:     "secret",
+		TargetID:       &secret.ID,
+		TargetName:     secret.KeyName,
+		OrganizationID: &vault.OrganizationID,
+		VaultID:        &vault.ID,
+		EnvironmentID:  &secret.EnvironmentID,
+		Metadata:       metadata,
+	}
+}
+
 // CreateSecret creates a new secret with encrypted value
 func (s *secretService) CreateSecret(
 	ctx context.Context,
@@ -92,12 +172,6 @@ func (s *secretService) CreateSecret(
 	metadata map[string]interface{},
 	createdBy uuid.UUID,
 ) (*Secret, error) {
-	// Get environment
-	env, err := s.envRepo.GetByID(ctx, envID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get environment: %w", err)
-	}
-
 	secret := &Secret{
 		ID:                   uuid.New(),
 		EnvironmentID:        envID,
@@ -111,33 +185,26 @@ func (s *secretService) CreateSecret(
 		UpdatedAt:            time.Now(),
 	}
 
-	var vault *vaults.Vault
-	err = retryOnKeyChange(ctx, func() error {
-		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
-			return fmt.Errorf("failed to get vault: %w", err)
-		}
-		if secret.EncryptedValue, secret.Nonce, err = s.encrypt(vault, plaintextValue); err != nil {
-			return err
-		}
-		return s.secretRepo.Create(ctx, secret, vault.EncryptedDEK)
+	err := s.change(ctx, envID, vaults.LockShare, func(ctx context.Context, _ pgx.Tx, t *secretService, _ *environments.Environment, vault *vaults.Vault) ([]audit.Event, error) {
+		event, err := t.create(ctx, vault, secret, plaintextValue)
+		return []audit.Event{event}, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create secret: %w", err)
 	}
-
-	// Audit failures are logged by the audit service and do not fail the operation
-	s.record(ctx, audit.Event{
-		UserID:         createdBy,
-		Action:         audit.ActionSecretCreated,
-		TargetType:     "secret",
-		TargetID:       &secret.ID,
-		TargetName:     keyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &envID,
-	})
-
 	return secret, nil
+}
+
+// create encrypts and stores a new secret, in the transaction s is bound to.
+func (s *secretService) create(ctx context.Context, vault *vaults.Vault, secret *Secret, plaintextValue string) (audit.Event, error) {
+	var err error
+	if secret.EncryptedValue, secret.Nonce, err = s.encrypt(vault, plaintextValue); err != nil {
+		return audit.Event{}, err
+	}
+	if err := s.secretRepo.Create(ctx, secret, vault.EncryptedDEK); err != nil {
+		return audit.Event{}, err
+	}
+	return secretEvent(secret.CreatedBy, audit.ActionSecretCreated, secret, vault, nil), nil
 }
 
 // GetSecretMetadata retrieves secret metadata (without decrypted value)
@@ -171,174 +238,103 @@ func (s *secretService) UpdateSecret(
 	metadata map[string]interface{},
 	updatedBy uuid.UUID,
 ) (*Secret, error) {
-	var secret *Secret
-	var vault *vaults.Vault
-	err := retryOnKeyChange(ctx, func() error {
-		// Read again on every attempt: a data key rotation also replaces the stored ciphertext
-		var err error
-		if secret, err = s.secretRepo.GetByID(ctx, secretID); err != nil {
-			return fmt.Errorf("failed to get secret: %w", err)
-		}
-		env, err := s.envRepo.GetByID(ctx, secret.EnvironmentID)
-		if err != nil {
-			return fmt.Errorf("failed to get environment: %w", err)
-		}
-		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
-			return fmt.Errorf("failed to get vault: %w", err)
-		}
-
-		// Re-encrypt only when a new value was supplied; otherwise keep the stored ciphertext
-		if newPlaintextValue != nil {
-			if secret.EncryptedValue, secret.Nonce, err = s.encrypt(vault, *newPlaintextValue); err != nil {
-				return err
-			}
-			now := time.Now()
-			secret.LastRotatedAt = &now
-		}
-
+	var updated *Secret
+	err := s.changeSecret(ctx, secretID, vaults.LockShare, func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (audit.Event, error) {
 		secret.Description = description
 		secret.RotationIntervalDays = rotationDays
 		secret.ExpiresAt = expiresAt
 		secret.Metadata = metadata
-		secret.UpdatedAt = time.Now()
-		secret.UpdatedBy = &updatedBy
-
-		if err := s.secretRepo.Update(ctx, secret, vault.EncryptedDEK, newPlaintextValue != nil, nil); err != nil {
-			return fmt.Errorf("failed to update secret: %w", err)
-		}
-		return nil
+		updated = secret
+		return t.update(ctx, vault, secret, newPlaintextValue, updatedBy)
 	})
 	if err != nil {
 		return nil, err
 	}
+	return updated, nil
+}
 
-	// Audit failures are logged by the audit service and do not fail the operation
-	s.record(ctx, audit.Event{
-		UserID:         updatedBy,
-		Action:         audit.ActionSecretUpdated,
-		TargetType:     "secret",
-		TargetID:       &secret.ID,
-		TargetName:     secret.KeyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &secret.EnvironmentID,
-		Metadata:       map[string]interface{}{"value_changed": newPlaintextValue != nil, "version": secret.Version},
-	})
+// update stores the secret, in the transaction s is bound to. It re-encrypts only when a new
+// value was supplied; otherwise the stored ciphertext is kept.
+func (s *secretService) update(ctx context.Context, vault *vaults.Vault, secret *Secret, newPlaintextValue *string, updatedBy uuid.UUID) (audit.Event, error) {
+	if newPlaintextValue != nil {
+		var err error
+		if secret.EncryptedValue, secret.Nonce, err = s.encrypt(vault, *newPlaintextValue); err != nil {
+			return audit.Event{}, err
+		}
+		now := time.Now()
+		secret.LastRotatedAt = &now
+	}
+	secret.UpdatedAt = time.Now()
+	secret.UpdatedBy = &updatedBy
 
-	return secret, nil
+	if err := s.secretRepo.Update(ctx, secret, vault.EncryptedDEK, newPlaintextValue != nil, nil); err != nil {
+		return audit.Event{}, fmt.Errorf("failed to update secret: %w", err)
+	}
+	return secretEvent(updatedBy, audit.ActionSecretUpdated, secret, vault,
+		map[string]interface{}{"value_changed": newPlaintextValue != nil, "version": secret.Version}), nil
 }
 
 // DeleteSecret soft deletes a secret
 func (s *secretService) DeleteSecret(ctx context.Context, secretID, deletedBy uuid.UUID) error {
-	// Get secret for audit logging
-	secret, err := s.secretRepo.GetByID(ctx, secretID)
-	if err != nil {
-		return fmt.Errorf("failed to get secret: %w", err)
-	}
-
-	// Get environment for audit context
-	env, err := s.envRepo.GetByID(ctx, secret.EnvironmentID)
-	if err != nil {
-		return fmt.Errorf("failed to get environment: %w", err)
-	}
-
-	// Get vault for audit context
-	vault, err := s.vaultRepo.GetByID(ctx, env.VaultID)
-	if err != nil {
-		return fmt.Errorf("failed to get vault: %w", err)
-	}
-
-	// Delete the secret
-	if err := s.secretRepo.Delete(ctx, secretID); err != nil {
-		return fmt.Errorf("failed to delete secret: %w", err)
-	}
-
-	// Audit failures are logged by the audit service and do not fail the operation
-	s.record(ctx, audit.Event{
-		UserID:         deletedBy,
-		Action:         audit.ActionSecretDeleted,
-		TargetType:     "secret",
-		TargetID:       &secretID,
-		TargetName:     secret.KeyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &secret.EnvironmentID,
+	return s.changeSecret(ctx, secretID, vaults.LockKeyShare, func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (audit.Event, error) {
+		if err := t.secretRepo.Delete(ctx, secretID); err != nil {
+			return audit.Event{}, fmt.Errorf("failed to delete secret: %w", err)
+		}
+		return secretEvent(deletedBy, audit.ActionSecretDeleted, secret, vault, nil), nil
 	})
-
-	return nil
 }
 
 // RevealSecret decrypts and returns the plaintext value of a secret
 func (s *secretService) RevealSecret(ctx context.Context, secretID, requestedBy uuid.UUID) (string, error) {
-	var secret *Secret
-	var vault *vaults.Vault
 	var plaintext []byte
-	err := retryOnKeyChange(ctx, func() error {
-		var err error
-		if secret, err = s.secretRepo.GetByID(ctx, secretID); err != nil {
-			return fmt.Errorf("failed to get secret: %w", err)
+	err := s.changeSecret(ctx, secretID, vaults.LockKeyShare, func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (_ audit.Event, err error) {
+		if plaintext, err = t.decrypt(vault, secret); err != nil {
+			return audit.Event{}, err
 		}
-		env, err := s.envRepo.GetByID(ctx, secret.EnvironmentID)
-		if err != nil {
-			return fmt.Errorf("failed to get environment: %w", err)
-		}
-		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
-			return fmt.Errorf("failed to get vault: %w", err)
-		}
-		plaintext, err = s.decrypt(vault, secret)
-		return err
+		return secretEvent(requestedBy, audit.ActionSecretRevealed, secret, vault, nil), nil
 	})
 	if err != nil {
 		return "", err
 	}
-
-	// Audit failures are logged by the audit service and do not fail the operation
-	s.record(ctx, audit.Event{
-		UserID:         requestedBy,
-		Action:         audit.ActionSecretRevealed,
-		TargetType:     "secret",
-		TargetID:       &secretID,
-		TargetName:     secret.KeyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &secret.EnvironmentID,
-	})
-
 	return string(plaintext), nil
 }
 
 func (s *secretService) ExportEnvironment(ctx context.Context, envID uuid.UUID, actor audit.Event) ([]KeyValue, error) {
-	env, err := s.envRepo.GetByID(ctx, envID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get environment: %w", err)
-	}
-
-	var vault *vaults.Vault
 	var values []KeyValue
-	var keys []string
-	err = retryOnKeyChange(ctx, func() error {
-		var err error
-		if vault, err = s.vaultRepo.GetByID(ctx, env.VaultID); err != nil {
-			return fmt.Errorf("failed to get vault: %w", err)
-		}
-		secrets, err := s.secretRepo.ListByEnvironmentID(ctx, envID)
-		if err != nil {
-			return fmt.Errorf("failed to list secrets: %w", err)
-		}
-		values = make([]KeyValue, 0, len(secrets))
-		keys = make([]string, 0, len(secrets))
-		for _, secret := range secrets {
-			plaintext, err := s.decrypt(vault, secret)
-			if err != nil {
-				return err
-			}
-			values = append(values, KeyValue{Key: secret.KeyName, Value: string(plaintext), ExpiresAt: secret.ExpiresAt})
-			keys = append(keys, secret.KeyName)
-		}
-		return nil
+	err := s.change(ctx, envID, vaults.LockKeyShare, func(ctx context.Context, _ pgx.Tx, t *secretService, env *environments.Environment, vault *vaults.Vault) (_ []audit.Event, err error) {
+		var event audit.Event
+		values, event, err = t.export(ctx, env, vault, actor)
+		return []audit.Event{event}, err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return values, nil
+}
+
+func (s *secretService) ExportTx(ctx context.Context, tx pgx.Tx, envID uuid.UUID, actor audit.Event) ([]KeyValue, audit.Event, error) {
+	t, env, vault, err := s.lock(ctx, tx, envID, vaults.LockKeyShare)
+	if err != nil {
+		return nil, audit.Event{}, err
+	}
+	return t.export(ctx, env, vault, actor)
+}
+
+// export decrypts every secret of the environment and describes doing so.
+func (s *secretService) export(ctx context.Context, env *environments.Environment, vault *vaults.Vault, actor audit.Event) ([]KeyValue, audit.Event, error) {
+	secrets, err := s.secretRepo.ListByEnvironmentID(ctx, env.ID)
+	if err != nil {
+		return nil, audit.Event{}, fmt.Errorf("failed to list secrets: %w", err)
+	}
+	values := make([]KeyValue, 0, len(secrets))
+	keys := make([]string, 0, len(secrets))
+	for _, secret := range secrets {
+		plaintext, err := s.decrypt(vault, secret)
+		if err != nil {
+			return nil, audit.Event{}, err
+		}
+		values = append(values, KeyValue{Key: secret.KeyName, Value: string(plaintext), ExpiresAt: secret.ExpiresAt})
+		keys = append(keys, secret.KeyName)
 	}
 
 	actor.Action = audit.ActionEnvExported
@@ -352,13 +348,43 @@ func (s *secretService) ExportEnvironment(ctx context.Context, envID uuid.UUID, 
 		actor.Metadata = map[string]interface{}{}
 	}
 	actor.Metadata["keys"] = keys
-	s.record(ctx, actor)
-
-	return values, nil
+	return values, actor, nil
 }
 
 func (s *secretService) ImportEnvironment(ctx context.Context, envID uuid.UUID, pairs []KeyValue, overwrite, dryRun bool, importedBy uuid.UUID) (*ImportResult, error) {
-	return s.importPairs(ctx, envID, pairs, overwrite, dryRun, importedBy, nil)
+	if dryRun {
+		env, err := s.envRepo.GetByID(ctx, envID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get environment: %w", err)
+		}
+		vault, err := s.vaultRepo.GetByID(ctx, env.VaultID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get vault: %w", err)
+		}
+		result, _, err := s.importPairs(ctx, env, vault, pairs, overwrite, true, importedBy, nil)
+		return result, err
+	}
+	var result *ImportResult
+	err := s.change(ctx, envID, vaults.LockShare, func(ctx context.Context, tx pgx.Tx, t *secretService, env *environments.Environment, vault *vaults.Vault) (events []audit.Event, err error) {
+		if err := lockEnvironment(ctx, tx, envID); err != nil {
+			return nil, err
+		}
+		result, events, err = t.importPairs(ctx, env, vault, pairs, overwrite, false, importedBy, nil)
+		return events, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// lockEnvironment makes writes of many keys to one environment wait for each other, as two of
+// them could otherwise each hold a row the other needs.
+func lockEnvironment(ctx context.Context, tx pgx.Tx, envID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM environments WHERE id = $1 FOR NO KEY UPDATE`, envID); err != nil {
+		return fmt.Errorf("failed to lock environment: %w", err)
+	}
+	return nil
 }
 
 // CopySecrets copies chosen keys from one environment to another in the same vault. The values
@@ -384,45 +410,53 @@ func (s *secretService) CopySecrets(ctx context.Context, sourceEnvID, targetEnvI
 		wanted[key] = true
 	}
 
-	var pairs []KeyValue
-	var vault *vaults.Vault
-	err = retryOnKeyChange(ctx, func() error {
-		// Read again on every attempt: it carries the data key
-		var err error
-		if vault, err = s.vaultRepo.GetByID(ctx, source.VaultID); err != nil {
-			return fmt.Errorf("failed to get vault: %w", err)
-		}
-		secrets, err := s.secretRepo.ListByEnvironmentID(ctx, sourceEnvID)
+	var result *ImportResult
+	if dryRun {
+		var pairs []KeyValue
+		var vault *vaults.Vault
+		err = retryOnKeyChange(ctx, func() error {
+			// Read again on every attempt: it carries the data key
+			var err error
+			if vault, err = s.vaultRepo.GetByID(ctx, source.VaultID); err != nil {
+				return fmt.Errorf("failed to get vault: %w", err)
+			}
+			pairs, err = s.readPairs(ctx, vault, sourceEnvID, wanted)
+			return err
+		})
 		if err != nil {
-			return fmt.Errorf("failed to list secrets: %w", err)
+			return nil, err
 		}
-		pairs = pairs[:0]
-		for _, secret := range secrets {
-			if len(wanted) > 0 && !wanted[secret.KeyName] {
-				continue
-			}
-			plaintext, err := s.decrypt(vault, secret)
-			if err != nil {
-				return err
-			}
-			pairs = append(pairs, KeyValue{Key: secret.KeyName, Value: string(plaintext)})
+		if vault, err = s.vaultRepo.GetByID(ctx, target.VaultID); err != nil {
+			return nil, fmt.Errorf("failed to get vault: %w", err)
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(pairs) == 0 {
-		return nil, ErrNoMatchingKeys
+		result, _, err = s.importPairs(ctx, target, vault, pairs, overwrite, true, copiedBy, nil)
+		return result, err
 	}
 
-	copied := make([]string, 0, len(pairs))
-	for _, pair := range pairs {
-		copied = append(copied, pair.Key)
-	}
-	if !dryRun {
+	// Source and target share the vault, so holding it covers both
+	err = s.change(ctx, targetEnvID, vaults.LockShare, func(ctx context.Context, tx pgx.Tx, t *secretService, target *environments.Environment, vault *vaults.Vault) ([]audit.Event, error) {
+		if err := lockEnvironment(ctx, tx, targetEnvID); err != nil {
+			return nil, err
+		}
+		source, err := t.envRepo.GetByID(ctx, sourceEnvID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get environment: %w", err)
+		}
+		pairs, err := t.readPairs(ctx, vault, sourceEnvID, wanted)
+		if err != nil {
+			return nil, err
+		}
+		copied := make([]string, 0, len(pairs))
+		for _, pair := range pairs {
+			copied = append(copied, pair.Key)
+		}
+		var events []audit.Event
+		result, events, err = t.importPairs(ctx, target, vault, pairs, overwrite, false, copiedBy, map[string]interface{}{"copied_from": source.Name})
+		if err != nil {
+			return nil, err
+		}
 		// Reading the values is a decryption of the source environment, so record it there
-		s.record(ctx, audit.Event{
+		return append([]audit.Event{{
 			UserID:         copiedBy,
 			Action:         audit.ActionEnvExported,
 			TargetType:     "environment",
@@ -432,29 +466,50 @@ func (s *secretService) CopySecrets(ctx context.Context, sourceEnvID, targetEnvI
 			VaultID:        &vault.ID,
 			EnvironmentID:  &source.ID,
 			Metadata:       map[string]interface{}{"via": "copy", "keys": copied, "copied_to": target.Name},
-		})
+		}}, events...), nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.importPairs(ctx, targetEnvID, pairs, overwrite, dryRun, copiedBy, map[string]interface{}{"copied_from": source.Name})
+	return result, nil
 }
 
-func (s *secretService) importPairs(ctx context.Context, envID uuid.UUID, pairs []KeyValue, overwrite, dryRun bool, importedBy uuid.UUID, extra map[string]interface{}) (*ImportResult, error) {
-	env, err := s.envRepo.GetByID(ctx, envID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get environment: %w", err)
-	}
-	vault, err := s.vaultRepo.GetByID(ctx, env.VaultID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get vault: %w", err)
-	}
-	existing, err := s.secretRepo.ListByEnvironmentID(ctx, envID)
+// readPairs decrypts the wanted keys of an environment, all of them when wanted is empty.
+func (s *secretService) readPairs(ctx context.Context, vault *vaults.Vault, envID uuid.UUID, wanted map[string]bool) ([]KeyValue, error) {
+	secrets, err := s.secretRepo.ListByEnvironmentID(ctx, envID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list secrets: %w", err)
+	}
+	var pairs []KeyValue
+	for _, secret := range secrets {
+		if len(wanted) > 0 && !wanted[secret.KeyName] {
+			continue
+		}
+		plaintext, err := s.decrypt(vault, secret)
+		if err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, KeyValue{Key: secret.KeyName, Value: string(plaintext)})
+	}
+	if len(pairs) == 0 {
+		return nil, ErrNoMatchingKeys
+	}
+	return pairs, nil
+}
+
+// importPairs writes the pairs in the transaction s is bound to and returns the events for it,
+// one per written key and then the summary. With dryRun it only reports what it would do.
+func (s *secretService) importPairs(ctx context.Context, env *environments.Environment, vault *vaults.Vault, pairs []KeyValue, overwrite, dryRun bool, importedBy uuid.UUID, extra map[string]interface{}) (*ImportResult, []audit.Event, error) {
+	existing, err := s.secretRepo.ListByEnvironmentID(ctx, env.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list secrets: %w", err)
 	}
 	byKey := make(map[string]*Secret, len(existing))
 	for _, secret := range existing {
 		byKey[secret.KeyName] = secret
 	}
 
+	var events []audit.Event
 	result := &ImportResult{Created: []string{}, Updated: []string{}, Unchanged: []string{}, Skipped: []string{}}
 	for _, pair := range pairs {
 		current, exists := byKey[pair.Key]
@@ -462,9 +517,12 @@ func (s *secretService) importPairs(ctx context.Context, envID uuid.UUID, pairs 
 		case !exists:
 			result.Created = append(result.Created, pair.Key)
 			if !dryRun {
-				if _, err := s.CreateSecret(ctx, envID, pair.Key, pair.Value, nil, nil, nil, nil, importedBy); err != nil {
-					return nil, fmt.Errorf("import %s: %w", pair.Key, err)
+				now := time.Now()
+				event, err := s.create(ctx, vault, &Secret{ID: uuid.New(), EnvironmentID: env.ID, KeyName: pair.Key, CreatedBy: importedBy, CreatedAt: now, UpdatedAt: now}, pair.Value)
+				if err != nil {
+					return nil, nil, fmt.Errorf("import %s: %w", pair.Key, err)
 				}
+				events = append(events, event)
 			}
 		case !overwrite:
 			result.Skipped = append(result.Skipped, pair.Key)
@@ -478,9 +536,11 @@ func (s *secretService) importPairs(ctx context.Context, envID uuid.UUID, pairs 
 			result.Updated = append(result.Updated, pair.Key)
 			if !dryRun {
 				value := pair.Value
-				if _, err := s.UpdateSecret(ctx, current.ID, &value, current.Description, current.RotationIntervalDays, current.ExpiresAt, current.Metadata, importedBy); err != nil {
-					return nil, fmt.Errorf("import %s: %w", pair.Key, err)
+				event, err := s.update(ctx, vault, current, &value, importedBy)
+				if err != nil {
+					return nil, nil, fmt.Errorf("import %s: %w", pair.Key, err)
 				}
+				events = append(events, event)
 			}
 		}
 	}
@@ -493,7 +553,7 @@ func (s *secretService) importPairs(ctx context.Context, envID uuid.UUID, pairs 
 		for k, v := range extra {
 			metadata[k] = v
 		}
-		s.record(ctx, audit.Event{
+		events = append(events, audit.Event{
 			UserID:         importedBy,
 			Action:         audit.ActionEnvImported,
 			TargetType:     "environment",
@@ -505,7 +565,7 @@ func (s *secretService) importPairs(ctx context.Context, envID uuid.UUID, pairs 
 			Metadata:       metadata,
 		})
 	}
-	return result, nil
+	return result, events, nil
 }
 
 func (s *secretService) ListVersions(ctx context.Context, secretID uuid.UUID) ([]Version, error) {
@@ -516,52 +576,33 @@ func (s *secretService) ListVersions(ctx context.Context, secretID uuid.UUID) ([
 }
 
 func (s *secretService) RevealVersion(ctx context.Context, secretID uuid.UUID, version int, requestedBy uuid.UUID) (string, error) {
-	var secret *Secret
-	var vault *vaults.Vault
 	var plaintext []byte
-	err := retryOnKeyChange(ctx, func() error {
-		var err error
-		if secret, vault, err = s.secretWithVault(ctx, secretID); err != nil {
-			return err
-		}
-		v, err := s.secretRepo.GetVersion(ctx, secretID, version)
+	err := s.changeSecret(ctx, secretID, vaults.LockKeyShare, func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (audit.Event, error) {
+		v, err := t.secretRepo.GetVersion(ctx, secretID, version)
 		if err != nil {
-			return err
+			return audit.Event{}, err
 		}
-		plaintext, err = s.decrypt(vault, &Secret{KeyName: secret.KeyName, EncryptedValue: v.EncryptedValue, Nonce: v.Nonce})
-		return err
+		plaintext, err = t.decrypt(vault, &Secret{KeyName: secret.KeyName, EncryptedValue: v.EncryptedValue, Nonce: v.Nonce})
+		if err != nil {
+			return audit.Event{}, err
+		}
+		return secretEvent(requestedBy, audit.ActionSecretRevealed, secret, vault, map[string]interface{}{"version": version}), nil
 	})
 	if err != nil {
 		return "", err
 	}
-	s.record(ctx, audit.Event{
-		UserID:         requestedBy,
-		Action:         audit.ActionSecretRevealed,
-		TargetType:     "secret",
-		TargetID:       &secretID,
-		TargetName:     secret.KeyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &secret.EnvironmentID,
-		Metadata:       map[string]interface{}{"version": version},
-	})
 	return string(plaintext), nil
 }
 
 func (s *secretService) RestoreVersion(ctx context.Context, secretID uuid.UUID, version int, restoredBy uuid.UUID) (*Secret, error) {
-	var secret *Secret
-	var vault *vaults.Vault
-	err := retryOnKeyChange(ctx, func() error {
-		var err error
-		if secret, vault, err = s.secretWithVault(ctx, secretID); err != nil {
-			return err
-		}
+	var restored *Secret
+	err := s.changeSecret(ctx, secretID, vaults.LockShare, func(ctx context.Context, t *secretService, secret *Secret, vault *vaults.Vault) (audit.Event, error) {
 		if version == secret.Version {
-			return ErrVersionIsCurrent
+			return audit.Event{}, ErrVersionIsCurrent
 		}
-		v, err := s.secretRepo.GetVersion(ctx, secretID, version)
+		v, err := t.secretRepo.GetVersion(ctx, secretID, version)
 		if err != nil {
-			return err
+			return audit.Event{}, err
 		}
 		// Versions are kept under the vault's current data key, so the ciphertext is reused as is
 		now := time.Now()
@@ -569,40 +610,17 @@ func (s *secretService) RestoreVersion(ctx context.Context, secretID uuid.UUID, 
 		secret.LastRotatedAt = &now
 		secret.UpdatedAt = now
 		secret.UpdatedBy = &restoredBy
-		return s.secretRepo.Update(ctx, secret, vault.EncryptedDEK, true, &version)
+		if err := t.secretRepo.Update(ctx, secret, vault.EncryptedDEK, true, &version); err != nil {
+			return audit.Event{}, err
+		}
+		restored = secret
+		return secretEvent(restoredBy, audit.ActionSecretRestored, secret, vault,
+			map[string]interface{}{"restored_version": version, "version": secret.Version}), nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.record(ctx, audit.Event{
-		UserID:         restoredBy,
-		Action:         audit.ActionSecretRestored,
-		TargetType:     "secret",
-		TargetID:       &secretID,
-		TargetName:     secret.KeyName,
-		OrganizationID: &vault.OrganizationID,
-		VaultID:        &vault.ID,
-		EnvironmentID:  &secret.EnvironmentID,
-		Metadata:       map[string]interface{}{"restored_version": version, "version": secret.Version},
-	})
-	return secret, nil
-}
-
-// secretWithVault reads a secret and the vault that owns it.
-func (s *secretService) secretWithVault(ctx context.Context, secretID uuid.UUID) (*Secret, *vaults.Vault, error) {
-	secret, err := s.secretRepo.GetByID(ctx, secretID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get secret: %w", err)
-	}
-	env, err := s.envRepo.GetByID(ctx, secret.EnvironmentID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get environment: %w", err)
-	}
-	vault, err := s.vaultRepo.GetByID(ctx, env.VaultID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get vault: %w", err)
-	}
-	return secret, vault, nil
+	return restored, nil
 }
 
 // A read or write that races with a data key rotation is tried again. The wait between attempts
@@ -662,9 +680,4 @@ func (s *secretService) decrypt(vault *vaults.Vault, secret *Secret) ([]byte, er
 		return nil, fmt.Errorf("%w %s: %w (%w)", ErrUndecryptable, secret.KeyName, err, ErrKeyChanged)
 	}
 	return plaintext, nil
-}
-
-// record writes an audit event; the audit service logs failures itself.
-func (s *secretService) record(ctx context.Context, event audit.Event) {
-	_ = s.auditService.Record(ctx, event)
 }
