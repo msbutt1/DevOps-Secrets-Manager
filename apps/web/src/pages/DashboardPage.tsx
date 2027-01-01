@@ -130,7 +130,7 @@ export const DashboardPage = () => {
   const { data: auditData, isLoading: auditLoading } = useAuditLogs({
     limit: 5,
     page: 1,
-    excludeAction: ['login.success', 'login.failure'],
+    excludeAction: ['login.success', 'login.failure', 'user.session_refreshed'],
     organizationId: orgId,
   });
   const {

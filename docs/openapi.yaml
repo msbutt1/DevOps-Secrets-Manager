@@ -13,6 +13,20 @@ info:
     Callers with no role on a vault get `404` for the vault and everything in it, so IDs that
     belong to other teams are never confirmed. Callers who can see a vault but whose role lacks
     a permission get `403`.
+
+    An organization owner can require two-factor login. A member without it then gets `403`
+    `org_mfa_required`, with the organization's ID and name, for everything belonging to that
+    organization, and lists that span organizations leave its data out. Access returns on the same
+    session once they enable two-factor login. Signing in, account settings and accepting an
+    invitation are not affected. Service tokens are not users and keep working, including tokens
+    made by a blocked member. Callers with no role are answered as before.
+
+    Every change, session and released value is committed together with its audit entry. If the
+    entry cannot be written the API answers `503` `audit_unavailable`, and nothing has happened:
+    nothing is changed, and no value, session or token is returned. `500` `outcome_unknown` means the
+    database connection was lost while saving, so check whether the change was made before trying
+    again. Records of refused attempts are best effort. To recover, see
+    [Checking the audit log](operations.md#checking-the-audit-log).
   license:
     name: MIT
 
@@ -90,6 +104,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RegisterRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -117,6 +132,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/VerifyEmailRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -148,6 +164,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EmailRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -174,6 +191,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EmailRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -205,6 +223,7 @@ paths:
                 token: { type: string }
                 new_password: { type: string, format: password, minLength: 12, maxLength: 72 }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -240,6 +259,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/LoginRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -278,6 +298,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -306,6 +327,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/LogoutRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
@@ -348,6 +370,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -397,6 +420,7 @@ paths:
         clears the refresh cookie. Audited as `user.sessions_revoked`.
       operationId: revokeSession
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Signed out
@@ -411,6 +435,7 @@ paths:
       description: Revokes every session of the caller except the current one. Audited as `user.sessions_revoked`.
       operationId: revokeOtherSessions
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Sessions signed out
@@ -438,6 +463,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MfaSetupRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -473,6 +499,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MfaEnableRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -507,6 +534,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MfaConfirmRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -539,6 +567,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/MfaConfirmRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -563,7 +592,7 @@ paths:
     get:
       tags: [Organizations]
       summary: List organizations
-      description: Organizations the caller belongs to, with their role, ordered by name.
+      description: Organizations the caller belongs to, with their role, ordered by name. Never refused for missing two-factor login. An organization that blocks the caller has only `id`, `name`, `role`, `require_mfa` and `mfa_blocked`.
       operationId: listOrganizations
       responses:
         '500': { $ref: '#/components/responses/InternalError' }
@@ -584,6 +613,7 @@ paths:
       summary: Get organization
       operationId: getOrganization
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Organization
@@ -595,8 +625,8 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Organizations]
-      summary: Rename organization
-      description: Requires the owner or admin role in the organization.
+      summary: Update organization
+      description: Send `name`, `require_mfa`, or both. Renaming requires the owner or admin role. Only an owner can send `require_mfa`, and turning it on requires two-factor login on their own account. A blocked owner must enable two-factor login before changing either.
       operationId: updateOrganization
       requestBody:
         required: true
@@ -604,10 +634,16 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateOrganizationRequest' }
       responses:
+        '409':
+          description: Turning the requirement on without two-factor login on the caller's own account (`mfa_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
-          description: Renamed
+          description: Updated
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Organization' }
@@ -625,6 +661,7 @@ paths:
       description: Any member can see who else is in the organization.
       operationId: listOrganizationMembers
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Members
@@ -655,6 +692,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateMemberRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -672,6 +710,7 @@ paths:
       description: Requires owner or admin. Also removes the person from every vault in the organization. Callers cannot remove themselves, only owners can remove an owner, and the last owner stays.
       operationId: removeOrganizationMember
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Removed
@@ -716,6 +755,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateInviteRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -746,6 +786,7 @@ paths:
       description: Requires owner or admin. The link stops working.
       operationId: revokeInvite
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Revoked
@@ -794,6 +835,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/InviteTokenRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -831,6 +873,7 @@ paths:
           description: Only include this organization (snake_case `organization_id` is also accepted)
           schema: { type: string, format: uuid }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Vaults
@@ -852,6 +895,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateVaultRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -873,6 +917,7 @@ paths:
       description: Requires read permission.
       operationId: getVault
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Vault
@@ -893,6 +938,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateVaultRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -911,6 +957,7 @@ paths:
       description: Requires delete permission (owners only). The vault is soft-deleted.
       operationId: deleteVault
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Deleted
@@ -932,6 +979,7 @@ paths:
         `vault.key_rotated`.
       operationId: rotateVaultKey
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Rotated
@@ -955,6 +1003,7 @@ paths:
       description: Requires read permission. Newest first.
       operationId: listEnvironments
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Environments
@@ -977,6 +1026,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EnvironmentRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -1003,6 +1053,7 @@ paths:
       description: Requires read permission on the environment's vault.
       operationId: getEnvironment
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Environment
@@ -1023,6 +1074,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EnvironmentRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1041,6 +1093,7 @@ paths:
       description: Requires write permission. The environment is soft-deleted.
       operationId: deleteEnvironment
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Deleted
@@ -1058,6 +1111,7 @@ paths:
       description: Returns metadata only, never values. Requires read permission.
       operationId: listSecrets
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Secrets
@@ -1080,7 +1134,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateSecretRequest' }
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -1105,7 +1159,7 @@ paths:
         permission. Audited once as `env.exported` with the key names.
       operationId: exportEnvironment
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1158,7 +1212,7 @@ paths:
                 overwrite: { type: boolean, description: Update existing keys (default false) }
                 dry_run: { type: boolean, description: Only report what would happen (default false) }
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1201,7 +1255,7 @@ paths:
                 overwrite: { type: boolean }
                 dry_run: { type: boolean }
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -1251,6 +1305,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/CreateServiceTokenRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -1274,6 +1329,7 @@ paths:
       summary: Revoke a service token
       operationId: revokeServiceToken
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Revoked
@@ -1291,7 +1347,7 @@ paths:
       security:
         - serviceToken: []
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1315,7 +1371,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateSecretRequest' }
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1333,6 +1389,7 @@ paths:
       description: Requires write permission. The secret is soft-deleted.
       operationId: deleteSecret
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Deleted
@@ -1350,7 +1407,7 @@ paths:
       description: Requires reveal permission (owner, admin or on-call). Every reveal is recorded in the audit log.
       operationId: revealSecret
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1374,6 +1431,7 @@ paths:
         each time the value changes or an earlier version is restored. Requires read permission.
       operationId: listSecretVersions
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Versions
@@ -1396,7 +1454,7 @@ paths:
       description: Requires reveal permission. Audited as `secret.revealed` with the version number.
       operationId: revealSecretVersion
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1421,7 +1479,7 @@ paths:
         history is never rewritten. Requires write permission. Audited as `secret.restored`.
       operationId: restoreSecretVersion
       responses:
-        '503': { $ref: '#/components/responses/VaultBusy' }
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: The secret with its new current version
@@ -1447,6 +1505,7 @@ paths:
       description: Explicit vault members. Requires read permission.
       operationId: listMembers
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Members
@@ -1469,6 +1528,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/AddMemberRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '201':
@@ -1508,6 +1568,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/UpdateMemberRequest' }
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
@@ -1525,6 +1586,7 @@ paths:
       description: Requires manage-members permission. Callers cannot remove themselves, only owners can remove an owner, and the last owner cannot be removed.
       operationId: removeMember
       responses:
+        '503': { $ref: '#/components/responses/Unavailable' }
         '500': { $ref: '#/components/responses/InternalError' }
         '204':
           description: Removed
@@ -1585,6 +1647,7 @@ paths:
           description: Exclusive for timestamps; a YYYY-MM-DD day includes that whole day
           schema: { type: string }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: One page of events
@@ -1614,6 +1677,7 @@ paths:
           schema: { type: string, format: uuid }
           description: Limit the search to one organization
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Matching secrets
@@ -1637,6 +1701,7 @@ paths:
           description: Only include this organization (snake_case `organization_id` is also accepted)
           schema: { type: string, format: uuid }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Statistics
@@ -1658,6 +1723,7 @@ paths:
           description: Only include this organization (snake_case `organization_id` is also accepted)
           schema: { type: string, format: uuid }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Alerts
@@ -1681,6 +1747,7 @@ paths:
           description: Only include this organization (snake_case `organization_id` is also accepted)
           schema: { type: string, format: uuid }
       responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalError' }
         '200':
           description: Secret health
@@ -1731,7 +1798,7 @@ components:
 
   responses:
     InternalError:
-      description: Unexpected server error (`internal_error`); details are logged, never returned
+      description: Unexpected server error (`internal_error`), or the database connection was lost while saving and the change may or may not have been made (`outcome_unknown`); details are logged, never returned
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1759,19 +1826,20 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
-      description: The caller's role does not allow this action (`forbidden`)
+      description: The caller's role does not allow this action (`forbidden`), or the organization requires two-factor login and the caller has not enabled it (`org_mfa_required`)
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema: { $ref: '#/components/schemas/ForbiddenError' }
     NotFound:
       description: Not found, or the caller has no access to it (`not_found`)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-    VaultBusy:
-      description: The vault's data key is being rotated (`vault_busy`). Safe to try again after `Retry-After` seconds.
+    Unavailable:
+      description: Nothing was done. Either the audit log entry could not be written (`audit_unavailable`), or the vault is locked by other work, usually a data key rotation (`vault_busy`), and the request is safe to try again after `Retry-After` seconds.
       headers:
         Retry-After:
+          description: Sent with `vault_busy` only
           schema: { type: integer }
       content:
         application/json:
@@ -1783,6 +1851,20 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    ForbiddenError:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, example: org_mfa_required }
+        message: { type: string }
+        organization:
+          type: object
+          description: Only with `org_mfa_required`
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+
     ClientError:
       type: object
       required: [name, page, frames]
@@ -2010,12 +2092,15 @@ components:
 
     Organization:
       type: object
-      required: [id, name, role, member_count, vault_count, created_at, updated_at]
+      description: When `mfa_blocked` is true, the counts and dates are left out.
+      required: [id, name, role]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         role:
           $ref: '#/components/schemas/Role'
+        require_mfa: { type: boolean, description: Members need two-factor login }
+        mfa_blocked: { type: boolean, description: The caller is refused until they enable two-factor login }
         member_count: { type: integer }
         vault_count: { type: integer }
         created_at: { type: string, format: date-time }
@@ -2078,9 +2163,11 @@ components:
 
     UpdateOrganizationRequest:
       type: object
-      required: [name]
+      description: At least one field is required.
+      minProperties: 1
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
+        require_mfa: { type: boolean, description: Owner only }
 
     OrganizationMember:
       type: object
@@ -2443,6 +2530,15 @@ components:
         - user.mfa_disabled
         - user.mfa_recovery_used
         - user.mfa_recovery_codes_replaced
+        - org.mfa_requirement_enabled
+        - org.mfa_requirement_disabled
+        - user.registered
+        - user.email_verified
+        - user.verification_requested
+        - user.password_reset_requested
+        - user.logged_out
+        - user.session_refreshed
+        - user.mfa_setup_started
 
     AuditEvent:
       type: object

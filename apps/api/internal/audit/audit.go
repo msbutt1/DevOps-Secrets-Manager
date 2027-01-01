@@ -52,6 +52,16 @@ const (
 	ActionMFADisabled              = "user.mfa_disabled"
 	ActionMFARecoveryUsed          = "user.mfa_recovery_used"
 	ActionMFARecoveryCodesReplaced = "user.mfa_recovery_codes_replaced"
+
+	ActionOrgMFARequirementEnabled  = "org.mfa_requirement_enabled"
+	ActionOrgMFARequirementDisabled = "org.mfa_requirement_disabled"
+	ActionUserRegistered            = "user.registered"
+	ActionEmailVerified             = "user.email_verified"
+	ActionVerificationRequested     = "user.verification_requested"
+	ActionPasswordResetRequested    = "user.password_reset_requested"
+	ActionLoggedOut                 = "user.logged_out"
+	ActionSessionRefreshed          = "user.session_refreshed"
+	ActionMFASetupStarted           = "user.mfa_setup_started"
 )
 
 // Actions lists every action the API records.
@@ -92,6 +102,15 @@ var Actions = []string{
 	ActionMFADisabled,
 	ActionMFARecoveryUsed,
 	ActionMFARecoveryCodesReplaced,
+	ActionOrgMFARequirementEnabled,
+	ActionOrgMFARequirementDisabled,
+	ActionUserRegistered,
+	ActionEmailVerified,
+	ActionVerificationRequested,
+	ActionPasswordResetRequested,
+	ActionLoggedOut,
+	ActionSessionRefreshed,
+	ActionMFASetupStarted,
 }
 
 // Event describes something to record in the audit log. The actor is UserID, or ServiceTokenID
