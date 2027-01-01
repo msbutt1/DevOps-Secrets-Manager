@@ -139,7 +139,7 @@ func TestOrgMFADirectRoutesAndNonDisclosure(t *testing.T) {
 				baseline := req.send(s)
 				requireError(t, baseline, 404, "not_found")
 				if group.vault {
-					req.token = restricted.Token
+					req.token = restricted.Token // guard:allow (scanner false positive: no value here)
 					sameDenial(t, req.send(s), baseline)
 				}
 				for _, user := range []apitest.User{owner, admin, viewer} {

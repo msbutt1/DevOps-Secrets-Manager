@@ -88,7 +88,7 @@ func TestOrganizationTwoFactorSetting(t *testing.T) {
 	}
 	var joined map[string]json.RawMessage
 	f.api.MustDo(http.StatusOK, "POST", "/invites/accept", outsider.Token,
-		map[string]string{"token": f.api.Email.WaitForToken(t, outsider.Email)}).Decode(t, &joined)
+		map[string]string{"token": f.api.Email.WaitForToken(t, outsider.Email)}).Decode(t, &joined) // guard:allow (scanner false positive: no value here)
 	if len(joined) != 5 || string(joined["mfa_blocked"]) != "true" {
 		t.Fatalf("unexpected answer to a blocked new member: %v", joined)
 	}
